@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>Zond</title>
+  <script src="./theme-init.js"></script>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app" class="app no-ws">
+    <!-- Top bar: workspace · search/commands · environment · settings -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="btn-toggle-sidebar" class="icon-btn" title="Toggle sidebar (⌘B)"><i data-icon="sidebar"></i></button>
+        <button id="btn-open-ws" class="ws-switch" data-i18n-title="topbar.switchWorkspace" title="Switch or manage workspace">
+          <span id="ws-name" class="truncate">Zond</span>
+          <i data-icon="chevrons-up-down" data-size="14"></i>
+        </button>
+        <span id="badge-readonly" class="badge badge-warn hidden" data-i18n-title="topbar.readOnlyTitle" title="Workspace folder is opened read-only"><i data-icon="lock" data-size="12"></i><span data-i18n="topbar.readOnly">Read-only</span></span>
+        <span id="badge-keyring" class="badge badge-warn hidden" data-i18n-title="topbar.keyringFallbackTitle" title="System keyring is unavailable; secrets are kept in memory for this session only"><i data-icon="key" data-size="12"></i><span data-i18n="topbar.keyringFallback">In-memory secrets</span></span>
+      </div>
+
+      <button id="btn-palette" class="search-trigger" data-i18n-title="topbar.searchTitle" title="Find requests and commands">
+        <i data-icon="search" data-size="14"></i>
+        <span data-i18n="topbar.searchPrompt">Find request or command…</span>
+        <kbd id="kbd-palette">⌘K</kbd>
+      </button>
+
+      <div class="topbar-right">
+        <label class="env-picker" data-i18n-title="topbar.envTitle" title="Active environment">
+          <span id="env-dot" class="env-dot"></span>
+          <select id="env-select" data-i18n-aria-label="topbar.envAria" aria-label="Environment"></select>
+          <i data-icon="chevron-down" data-size="14"></i>
+        </label>
+        <button id="btn-settings" class="icon-btn" data-i18n-title="topbar.settingsTitle" title="Settings: environments, sources, trusted hosts, proxy, appearance"><i data-icon="settings"></i></button>
+        <button id="btn-more" class="icon-btn" data-i18n-title="topbar.moreTitle" title="More"><i data-icon="more"></i></button>
+      </div>
+    </header>
+
+    <div class="body">
+      <!-- Sidebar: collections tree -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-head">
+          <div class="field">
+            <i data-icon="filter" data-size="14"></i>
+            <input id="tree-search" type="search" class="input input-sm" data-i18n-placeholder="sidebar.filterPlaceholder" data-i18n-title="sidebar.filterTitle" placeholder="Filter (name, path, method…)" title="Multi-word search by name, path, HTTP method, group, and description. Press ↓ to jump to results." autocomplete="off" spellcheck="false">
+          </div>
+          <div class="sidebar-actions">
+            <button id="btn-tree-sort" class="icon-btn sm active" title="Sort: alphabetical (A→Z). Click for Z→A" aria-label="Sort: alphabetical (A→Z)" aria-pressed="true"><i data-icon="arrow-down-a-z" data-size="14"></i></button>
+            <button id="btn-tree-toggle-all" class="icon-btn sm" title="Collapse all" aria-label="Collapse all"><i data-icon="chevrons-down-up" data-size="14"></i></button>
+            <button id="btn-new-col" class="icon-btn sm bordered" data-i18n-title="sidebar.newCollection" data-i18n-aria-label="sidebar.newCollection" title="New collection" aria-label="New collection"><i data-icon="plus" data-size="14"></i></button>
+          </div>
+        </div>
+        <div class="sidebar-viewbar">
+          <div id="tree-group-mode" class="segmented xs" role="group" data-i18n-aria-label="sidebar.groupAria" aria-label="Tree grouping">
+            <button type="button" data-group="tag" class="active" data-i18n="sidebar.groupTags" data-i18n-title="sidebar.groupTagsTitle" title="Group operations by tags / services">Tags</button>
+            <button type="button" data-group="path" data-i18n="sidebar.groupPaths" data-i18n-title="sidebar.groupPathsTitle" title="Group operations by URL path hierarchy">Paths</button>
+          </div>
+          <button id="btn-tree-label" type="button" class="tree-label-btn" data-i18n-title="sidebar.labelTitle" title="Operation labels in tree">
+            <span id="tree-label-value" data-i18n="sidebar.labelName">Name</span>
+            <i data-icon="chevron-down" data-size="12"></i>
+          </button>
+        </div>
+        <nav id="tree-container" class="tree" role="tree" data-i18n-aria-label="sidebar.treeAria" aria-label="Collections"></nav>
+      </aside>
+      <div id="sidebar-resizer" class="sidebar-resizer" data-i18n-title="sidebar.resizerTitle" title="Drag to resize sidebar"></div>
+
+      <main class="main">
+        <!-- Empty state: no workspace -->
+        <section id="welcome-view" class="welcome">
+          <div class="welcome-card">
+            <span class="brand-mark"><i data-icon="radar" data-size="30"></i></span>
+            <h1 data-i18n="welcome.title">Welcome to Zond</h1>
+            <p data-i18n="welcome.subtitle">A local REST and gRPC client. Collections live in a plain folder next to your code — no cloud, no telemetry.</p>
+            <div class="welcome-features">
+              <span class="badge badge-outline">REST</span>
+              <span class="badge badge-outline">unary gRPC</span>
+              <span class="badge badge-outline">OpenAPI · Proto · Reflection</span>
+              <span class="badge badge-outline">Git-friendly</span>
+            </div>
+            <div class="welcome-actions">
+              <button id="btn-welcome-create" class="btn btn-primary btn-lg"><i data-icon="plus"></i><span data-i18n="welcome.createWorkspace">Create workspace</span></button>
+              <button id="btn-welcome-open" class="btn btn-lg"><i data-icon="folder"></i><span data-i18n="welcome.openFolder">Open folder…</span></button>
+            </div>
+            <div class="welcome-hint" data-i18n="welcome.hint">Workspaces are stored in ~/.zond by default, or you can choose any folder when creating one.</div>
+          </div>
+        </section>
+
+        <!-- Request editor -->
+        <section id="editor-view" class="editor hidden">
+          <div class="req-head">
+            <div class="crumbs truncate">
+              <span id="req-collection" class="crumb truncate"></span>
+              <span id="req-crumb-sep" class="crumb-sep">/</span>
+              <span id="req-group" class="crumb hidden truncate"></span>
+              <span id="req-group-sep" class="crumb-sep hidden">/</span>
+              <span id="req-title" class="req-title truncate"></span>
+              <span id="req-deprecated" class="badge badge-warn hidden" data-i18n-title="editor.deprecatedTitle" title="Operation is marked as deprecated in the contract">deprecated</span>
+              <span id="req-dirty" class="dirty-dot hidden" data-i18n-title="editor.dirtyTitle" title="Unsaved changes"></span>
+            </div>
+            <span class="spacer"></span>
+            <span id="req-grpc-method" class="mono muted truncate"></span>
+            <span id="req-schema-origin" class="req-origin truncate"></span>
+          </div>
+          <div id="req-description" class="req-desc hidden" data-i18n-title="editor.descTitle" title="Click to expand description"></div>
+
+          <div class="request-bar">
+            <div class="url-group">
+              <select id="req-method" class="method-select" data-method="GET" data-i18n-aria-label="editor.httpMethodAria" aria-label="HTTP method">
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+                <option value="PUT">PUT</option>
+                <option value="PATCH">PATCH</option>
+                <option value="DELETE">DELETE</option>
+                <option value="HEAD">HEAD</option>
+                <option value="OPTIONS">OPTIONS</option>
+              </select>
+              <span id="grpc-badge" class="method-chip hidden">gRPC</span>
+              <input id="req-url" type="text" class="url-input" data-i18n-placeholder="editor.urlPlaceholder" placeholder="{{baseURL}}/api/orders or {{grpcTarget}}" autocomplete="off" spellcheck="false">
+              <span id="badge-insecure" class="badge badge-danger hidden" data-i18n-title="editor.insecureTitle" title="TLS certificate verification is disabled in this environment"><i data-icon="lock-open" data-size="12"></i><span data-i18n="editor.insecureBadge">TLS unverified</span></span>
+            </div>
+            <button id="btn-send" class="btn btn-primary btn-send" title="Send (⌘↵)"><i data-icon="send" data-size="14"></i><span data-i18n="editor.send">Send</span><kbd id="kbd-send">⌘↵</kbd></button>
+            <button id="btn-cancel" class="btn btn-send hidden"><span class="spinner"></span><span data-i18n="common.cancel">Cancel</span></button>
+            <div class="btn-group">
+              <button id="btn-save" class="btn btn-lg" data-i18n="common.save" title="Save (⌘S)">Save</button>
+              <button id="btn-save-menu" class="btn btn-lg" data-i18n-title="editor.saveMenuTitle" title="More save options"><i data-icon="chevron-down" data-size="14"></i></button>
+            </div>
+          </div>
+
+          <!-- Breaking-change review -->
+          <div id="review-banner" class="banner banner-warn hidden">
+            <i data-icon="alert"></i>
+            <div class="banner-body">
+              <strong data-i18n="editor.reviewTitle">Contract changed — review this variant</strong>
+              <ul id="review-reasons"></ul>
+            </div>
+            <div class="banner-actions">
+              <button id="btn-mark-reviewed" class="btn btn-sm" data-i18n="editor.markReviewed">Mark as reviewed</button>
+              <button id="btn-send-anyway" class="btn btn-sm btn-warn" data-i18n="editor.sendAnyway">Send anyway</button>
+            </div>
+          </div>
+
+          <div id="req-tabs" class="tabs" role="tablist">
+            <button class="tab active" data-tab="params"><span data-i18n="editor.tabParams">Params</span><span id="count-params" class="tab-count"></span></button>
+            <button class="tab" data-tab="headers"><span id="tab-headers-label" data-i18n="editor.tabHeaders">Headers</span><span id="count-headers" class="tab-count"></span></button>
+            <button class="tab" data-tab="body"><span data-i18n="editor.tabBody">Body</span><span id="count-body" class="tab-count"></span></button>
+            <button class="tab" data-tab="auth" data-i18n="editor.tabAuth">Auth</button>
+          </div>
+
+          <div class="panels">
+            <div id="panel-params" class="tab-panel active">
+              <div id="path-params-section" class="section hidden">
+                <div class="section-head"><span class="section-title" data-i18n="editor.pathParams">Path parameters</span></div>
+                <div id="path-params-list" class="kv"></div>
+              </div>
+              <div class="section">
+                <div class="section-head"><span class="section-title" data-i18n="editor.queryParams">Query parameters</span></div>
+                <div id="query-params-list" class="kv"></div>
+              </div>
+            </div>
+
+            <div id="panel-headers" class="tab-panel">
+              <div class="section">
+                <div class="section-head"><span id="headers-section-title" class="section-title" data-i18n="editor.httpHeaders">HTTP headers</span></div>
+                <div id="headers-list" class="kv"></div>
+              </div>
+            </div>
+
+            <div id="panel-body" class="tab-panel">
+              <div class="body-toolbar">
+                <div id="body-mode" class="segmented" role="radiogroup" data-i18n-aria-label="body.modeAria" aria-label="Body type">
+                  <button data-mode="none" data-i18n="body.modeNone">None</button>
+                  <button data-mode="json">JSON</button>
+                  <button data-mode="form-urlencoded">Form</button>
+                  <button data-mode="multipart">Multipart</button>
+                  <button data-mode="raw">Raw</button>
+                  <button data-mode="binary" data-i18n="body.modeFile">File</button>
+                </div>
+                <span class="spacer"></span>
+                <div id="body-diag-summary" class="body-diag-summary" aria-live="polite"></div>
+                <div id="body-generate-group" class="btn-group btn-group-ghost hidden">
+                  <button id="btn-generate-body" type="button" class="btn btn-ghost btn-sm" data-i18n-title="body.generateTitle" title="Generate request body from contract (excluding deprecated fields)"><i data-icon="sparkles" data-size="14"></i><span data-i18n="body.generate">Generate</span></button>
+                  <button id="btn-generate-body-menu" type="button" class="btn btn-ghost btn-sm btn-split-caret" data-i18n-title="body.generateMenuTitle" data-i18n-aria-label="body.generateMenuTitle" title="Body generation options" aria-label="Body generation options"><i data-icon="chevron-down" data-size="13"></i></button>
+                </div>
+                <button id="btn-format-json" class="btn btn-ghost btn-sm" data-i18n-title="body.formatTitle" title="Format JSON"><i data-icon="braces" data-size="14"></i><span data-i18n="body.format">Format</span></button>
+                <button id="btn-copy-body" class="icon-btn sm" data-i18n-title="body.copyTitle" title="Copy body"><i data-icon="copy" data-size="14"></i></button>
+              </div>
+              <div id="body-none-wrap" class="section-hint hidden" data-i18n="body.noneHint">This request has no body.</div>
+              <div id="body-text-wrap" class="body-editor-wrap">
+                <div id="body-editor-shell" class="code-editor-shell">
+                  <div id="req-body-gutter" class="code-gutter" aria-hidden="true"></div>
+                  <div class="code-stage">
+                    <pre id="req-body-highlight" class="code-highlight" aria-hidden="true"></pre>
+                    <textarea id="req-body" class="code-editor" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" placeholder='{"id": {{orderID}}}'></textarea>
+                  </div>
+                </div>
+                <div id="body-schema-bar" class="body-schema-bar hidden" aria-live="polite"></div>
+              </div>
+              <div id="body-form-wrap" class="section hidden">
+                <div id="form-fields-list" class="kv"></div>
+              </div>
+              <div id="body-multipart-wrap" class="section hidden">
+                <div id="multipart-fields-list" class="kv"></div>
+              </div>
+              <div id="body-binary-wrap" class="dropzone hidden">
+                <i data-icon="file-text" data-size="20"></i>
+                <span id="binary-file-label" class="truncate spacer" data-i18n="body.fileNotSelected">No file selected</span>
+                <button id="btn-pick-binary" class="btn btn-sm" data-i18n="body.pickFile">Choose file…</button>
+              </div>
+            </div>
+
+            <div id="panel-auth" class="tab-panel">
+              <div class="form-field">
+                <label for="req-auth-select" data-i18n="auth.profileLabel">Auth profile</label>
+                <div class="form-row">
+                  <select id="req-auth-select" class="select"></select>
+                  <button id="btn-refresh-token" class="btn"><i data-icon="refresh" data-size="14"></i><span data-i18n="auth.refreshToken">Refresh token</span></button>
+                </div>
+                <span class="hint" data-i18n="auth.defaultHint">“Environment default” inherits the profile selected in active environment settings.</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="resp-splitter" class="splitter" data-i18n-title="editor.splitterTitle" title="Drag to resize response panel"></div>
+
+          <section id="response-pane" class="response">
+            <div class="resp-bar">
+              <div id="resp-tabs" class="tabs" role="tablist">
+                <button class="tab active" data-rtab="pretty" data-i18n="response.tabPretty">Response</button>
+                <button class="tab" data-rtab="raw" data-i18n="response.tabRaw">Raw</button>
+                <button class="tab" data-rtab="headers"><span data-i18n="response.tabHeaders">Headers</span><span id="count-resp-headers" class="tab-count"></span></button>
+                <button class="tab" data-rtab="trailers" id="rtab-trailers-btn"><span data-i18n="response.tabTrailers">Trailers</span><span id="count-resp-trailers" class="tab-count"></span></button>
+              </div>
+              <div class="resp-meta">
+                <span id="resp-status" class="status-pill hidden"></span>
+                <span id="resp-duration" class="resp-metric"></span>
+                <span id="resp-size" class="resp-metric"></span>
+                <span id="resp-truncated" class="badge badge-warn hidden" data-i18n="response.truncated" data-i18n-title="response.truncatedTitle" title="Response is too large and was truncated">Truncated</span>
+                <span id="resp-insecure" class="badge badge-danger hidden" data-i18n="editor.insecureBadge">TLS unverified</span>
+                <div id="resp-tools" class="resp-tools hidden">
+                  <span class="resp-sep"></span>
+                  <div id="resp-search" class="resp-search">
+                    <input id="resp-json-search" type="search" class="resp-search-input" data-i18n-placeholder="response.searchPlaceholder" data-i18n-aria-label="response.searchAria" placeholder="Find in response" title="Find in response (⌘F)" aria-label="Search in response" autocomplete="off" spellcheck="false">
+                    <span id="resp-search-count" class="resp-search-count hidden" aria-live="polite"></span>
+                    <button id="btn-resp-search-clear" type="button" class="icon-btn xs hidden" data-i18n-title="response.searchClearTitle" data-i18n-aria-label="response.searchClearAria" title="Clear search (Esc)" aria-label="Clear search"><i data-icon="x" data-size="12"></i></button>
+                    <span class="resp-search-div"></span>
+                    <button id="btn-resp-search-prev" type="button" class="icon-btn xs" data-i18n-title="response.searchPrevTitle" data-i18n-aria-label="response.searchPrevAria" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled><i data-icon="chevron-up" data-size="13"></i></button>
+                    <button id="btn-resp-search-next" type="button" class="icon-btn xs" data-i18n-title="response.searchNextTitle" data-i18n-aria-label="response.searchNextAria" title="Next match (Enter)" aria-label="Next match" disabled><i data-icon="chevron-down" data-size="13"></i></button>
+                  </div>
+                  <button id="btn-copy-resp" class="icon-btn sm" data-i18n-title="response.copyTitle" title="Copy response"><i data-icon="copy" data-size="14"></i></button>
+                  <button id="btn-save-resp" class="icon-btn sm" data-i18n-title="response.saveTitle" title="Save to file…"><i data-icon="download" data-size="14"></i></button>
+                </div>
+                <button id="btn-toggle-resp" type="button" class="icon-btn sm resp-toggle" title="Hide response panel (⌘J)" aria-label="Hide response panel" aria-expanded="true" aria-controls="resp-body"><i data-icon="chevron-down" data-size="14"></i></button>
+              </div>
+            </div>
+
+            <div class="resp-banners">
+              <div id="resp-redirect" class="banner banner-info hidden">
+                <i data-icon="corner-down-right"></i>
+                <div class="banner-body"><span data-i18n="response.redirectPrefix">Redirect to </span><code id="resp-redirect-url"></code><span data-i18n="response.redirectSuffix"> — auto-follow is disabled.</span></div>
+                <div class="banner-actions"><button id="btn-follow-redirect" class="btn btn-sm" data-i18n="response.followRedirect">Follow</button></div>
+              </div>
+              <div id="resp-error" class="banner banner-danger hidden">
+                <i data-icon="alert-circle"></i>
+                <div id="resp-error-text" class="banner-body"></div>
+              </div>
+            </div>
+
+            <div id="resp-body" class="resp-body">
+              <div id="resp-empty" class="empty-state">
+                <i data-icon="send" data-size="32"></i>
+                <p data-i18n="response.emptyHint">Send a request to see the response</p>
+                <p class="muted"><kbd id="kbd-send-hint">⌘</kbd> <kbd>↵</kbd></p>
+              </div>
+              <div id="resp-loading" class="empty-state hidden">
+                <span class="spinner"></span>
+                <p data-i18n="response.waiting">Waiting for response…</p>
+              </div>
+              <div id="rpanel-pretty" class="rtab-panel active">
+                <div id="resp-grpc-error" class="grpc-error-view hidden"></div>
+                <div id="resp-json-tree" class="json-view"></div>
+                <pre id="resp-hex" class="code-out hidden"></pre>
+              </div>
+              <div id="rpanel-raw" class="rtab-panel">
+                <pre id="resp-raw-text" class="code-out"></pre>
+              </div>
+              <div id="rpanel-headers" class="rtab-panel">
+                <table class="kv-table"><tbody id="resp-headers-body"></tbody></table>
+              </div>
+              <div id="rpanel-trailers" class="rtab-panel">
+                <div class="section">
+                  <span class="section-title" data-i18n="response.tabTrailers">Trailers</span>
+                  <table class="kv-table"><tbody id="resp-trailers-body"></tbody></table>
+                  <span class="section-title" data-i18n="response.grpcStatusDetails">gRPC status details</span>
+                  <div id="resp-details-text" class="json-view"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Modal -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div id="modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h2 id="modal-title"></h2>
+        <button id="modal-close" class="icon-btn sm" data-i18n-title="common.closeEsc" title="Close (Esc)"><i data-icon="x" data-size="16"></i></button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+      <div id="modal-footer" class="modal-foot"></div>
+    </div>
+  </div>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="100" y1="100" x2="924" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4f7cff"/>
+      <stop offset="52%" stop-color="#646cff"/>
+      <stop offset="100%" stop-color="#7c5cff"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="310" cy="230" r="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.22"/>
+      <stop offset="52%" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#181448" stop-opacity="0.16"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.40"/>
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#0f172a" stop-opacity="0.28"/>
+    </linearGradient>
+    <linearGradient id="sweep" x1="465" y1="338" x2="653" y2="371" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.24"/>
+    </linearGradient>
+    <filter id="shadow" x="40" y="56" width="944" height="944" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="20" stdDeviation="20" flood-color="#0b1026" flood-opacity="0.34"/>
+    </filter>
+    <filter id="glyphShadow" x="180" y="180" width="664" height="664" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#181448" flood-opacity="0.26"/>
+    </filter>
+  </defs>
+
+  <g filter="url(#shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="url(#bg)"/>
+    <rect x="100" y="100" width="824" height="824" rx="185" ry="185" fill="url(#glow)"/>
+    <rect x="103" y="103" width="818" height="818" rx="182" ry="182" fill="none" stroke="url(#rim)" stroke-width="6"/>
+  </g>
+
+  <path d="M449.88 280.18 A240 240 0 0 1 681.71 342.29 L545.94 478.06 A48 48 0 0 0 499.58 465.64 Z" fill="url(#sweep)"/>
+
+  <g filter="url(#glyphShadow)" transform="translate(224, 224) scale(24)" fill="none" stroke="#ffffff" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/>
+    <path d="M4 6h.01"/>
+    <path d="M2.29 9.62A10 10 0 1 0 21.31 8.35"/>
+    <path d="M16.24 7.76A6 6 0 1 0 8.23 16.67"/>
+    <path d="M12 18h.01"/>
+    <path d="M17.99 11.66A6 6 0 0 1 15.77 16.67"/>
+    <circle cx="12" cy="12" r="2"/>
+    <path d="m13.41 10.59 5.66-5.66"/>
+  </g>
+</svg>

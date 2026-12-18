@@ -1,0 +1,322 @@
+name: CI and Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    name: Lint, Race Tests & Govulncheck (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Setup Go
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install Linux GTK4 / WebKitGTK 6.0 deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev pkg-config
+
+      - name: Run golangci-lint
+        uses: golangci/golangci-lint-action@1481404843c368bc19ca9406f87d6e0bc97bd8c5 # v7
+        with:
+          version: v2.1.6
+
+      - name: Run unit and integration tests with race detector
+        run: go test -race -count=1 ./...
+
+      - name: Run govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+  build-macos:
+    name: Build macOS Zond.app and DMG
+    needs: lint-and-test
+    runs-on: macos-15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Setup Go
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve release version
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "version=0.0.0" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Import Apple signing certificate (optional)
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+        run: |
+          if [[ -n "${MACOS_CERT_P12_BASE64}" ]]; then
+            KEYCHAIN_PATH="${RUNNER_TEMP}/zond-build.keychain-db"
+            KEYCHAIN_PASSWORD="$(openssl rand -hex 24)"
+            CERT_PATH="${RUNNER_TEMP}/developer-id.p12"
+
+            printf '%s' "${MACOS_CERT_P12_BASE64}" | base64 --decode > "${CERT_PATH}"
+            security create-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+            security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+            security unlock-keychain -p "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+            security import "${CERT_PATH}" -P "${MACOS_CERT_PASSWORD}" -A -t cert -f pkcs12 -k "${KEYCHAIN_PATH}"
+            security list-keychains -d user -s "${KEYCHAIN_PATH}" login.keychain-db
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -k "${KEYCHAIN_PASSWORD}" "${KEYCHAIN_PATH}"
+            rm -f "${CERT_PATH}"
+          fi
+
+          if [[ -n "${APPLE_API_KEY_P8_BASE64}" ]]; then
+            KEY_PATH="${RUNNER_TEMP}/apple-notary-key.p8"
+            printf '%s' "${APPLE_API_KEY_P8_BASE64}" | base64 --decode > "${KEY_PATH}"
+            chmod 600 "${KEY_PATH}"
+            echo "APPLE_API_KEY_PATH=${KEY_PATH}" >> "${GITHUB_ENV}"
+          fi
+
+      - name: Build universal Zond.app, ZIP and DMG
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          UNIVERSAL: "1"
+          BUILD_DMG: "1"
+          CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          chmod +x packaging/macos/build_app.sh
+          ./packaging/macos/build_app.sh
+          (cd dist && shasum -a 256 "Zond-${VERSION}-darwin.dmg" "Zond-${VERSION}-darwin.zip" > SHA256SUMS-darwin.txt)
+
+      - name: Verify code signature
+        run: codesign --verify --deep --strict --verbose=2 dist/Zond.app
+
+      - name: Clean up signing materials
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/developer-id.p12" "${RUNNER_TEMP}/apple-notary-key.p8"
+          if [[ -f "${RUNNER_TEMP}/zond-build.keychain-db" ]]; then
+            security delete-keychain "${RUNNER_TEMP}/zond-build.keychain-db" || true
+          fi
+
+      - name: Attest macOS release artifacts
+        if: startsWith(github.ref, 'refs/tags/v') && !github.event.repository.private
+        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2
+        with:
+          subject-path: |
+            dist/Zond-*-darwin.dmg
+            dist/Zond-*-darwin.zip
+
+      - name: Upload macOS build artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-macos
+          path: |
+            dist/Zond-*-darwin.dmg
+            dist/Zond-*-darwin.zip
+            dist/SHA256SUMS-darwin.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  build-linux:
+    name: Build Linux .deb and .tar.gz
+    needs: lint-and-test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Setup Go
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve release version
+        id: meta
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "version=0.0.0" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Install GTK4 / WebKitGTK 6.0 dev libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev pkg-config dpkg-dev
+
+      - name: Build .deb and .tar.gz
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          ARCH: "amd64"
+        run: |
+          chmod +x packaging/linux/build_deb.sh packaging/linux/build_tarball.sh
+          ./packaging/linux/build_deb.sh
+          ./packaging/linux/build_tarball.sh
+          (cd dist && sha256sum "zond_${VERSION}_${ARCH}.deb" "zond-${VERSION}-linux-${ARCH}.tar.gz" > SHA256SUMS-linux.txt)
+
+      - name: Attest Linux release artifacts
+        if: startsWith(github.ref, 'refs/tags/v') && !github.event.repository.private
+        uses: actions/attest-build-provenance@c074443f1aee8d4aeeae555aebba3282517141b2 # v2
+        with:
+          subject-path: |
+            dist/zond_*.deb
+            dist/zond-*.tar.gz
+
+      - name: Upload Linux build artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-linux
+          path: |
+            dist/zond_*.deb
+            dist/zond-*.tar.gz
+            dist/SHA256SUMS-linux.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release & Homebrew Cask
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-macos, build-linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Combine checksums and render Homebrew Cask
+        env:
+          CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cat release-assets/SHA256SUMS-darwin.txt release-assets/SHA256SUMS-linux.txt | sort -k2 > release-assets/SHA256SUMS.txt
+          rm -f release-assets/SHA256SUMS-darwin.txt release-assets/SHA256SUMS-linux.txt
+
+          DMG_SHA256="$(awk -v f="Zond-${VERSION}-darwin.dmg" '$2 == f { print $1 }' release-assets/SHA256SUMS.txt)"
+          if [[ -z "${DMG_SHA256}" ]]; then
+            echo "error: failed to find SHA256 for Zond-${VERSION}-darwin.dmg" >&2
+            exit 1
+          fi
+
+          SIGNED="0"
+          if [[ -n "${CODESIGN_IDENTITY}" ]]; then
+            SIGNED="1"
+          fi
+
+          chmod +x packaging/homebrew/render_cask.sh
+          VERSION="${VERSION}" \
+            SHA256="${DMG_SHA256}" \
+            REPO="${GITHUB_REPOSITORY}" \
+            SIGNED="${SIGNED}" \
+            OUT_FILE="dist/Casks/zond.rb" \
+            ./packaging/homebrew/render_cask.sh
+
+      - name: Upload rendered Homebrew Cask
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: homebrew-cask
+          path: dist/Casks/zond.rb
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          ASSETS=(
+            "release-assets/Zond-${VERSION}-darwin.dmg"
+            "release-assets/Zond-${VERSION}-darwin.zip"
+            "release-assets/zond_${VERSION}_amd64.deb"
+            "release-assets/zond-${VERSION}-linux-amd64.tar.gz"
+            "release-assets/SHA256SUMS.txt"
+          )
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ASSETS[@]}" --clobber
+          else
+            EXTRA_ARGS=()
+            if [[ "${TAG}" == *-* ]]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "${TAG}" "${ASSETS[@]}" \
+              --title "Zond ${TAG}" \
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
+          fi
+
+      - name: Update Homebrew Tap (optional)
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          HOMEBREW_TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO }}
+        run: |
+          if [[ -z "${HOMEBREW_TAP_TOKEN}" ]]; then
+            echo "HOMEBREW_TAP_TOKEN secret is not set; skipping automatic Homebrew tap push."
+            exit 0
+          fi
+
+          if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            echo "Skipping Homebrew tap update for prerelease ${GITHUB_REF_NAME}."
+            exit 0
+          fi
+
+          TAP_REPO="${HOMEBREW_TAP_REPO:-${GITHUB_REPOSITORY_OWNER}/homebrew-tap}"
+          VERSION="${GITHUB_REF_NAME#v}"
+          TAP_DIR="${RUNNER_TEMP}/homebrew-tap"
+
+          AUTH_HEADER="$(printf 'x-access-token:%s' "${HOMEBREW_TAP_TOKEN}" | base64 | tr -d '\n')"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            clone "https://github.com/${TAP_REPO}.git" "${TAP_DIR}"
+          mkdir -p "${TAP_DIR}/Casks"
+          cp dist/Casks/zond.rb "${TAP_DIR}/Casks/zond.rb"
+
+          cd "${TAP_DIR}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if git diff --quiet -- Casks/zond.rb && [[ -z "$(git ls-files --others --exclude-standard -- Casks/zond.rb)" ]]; then
+            echo "Homebrew cask is already up to date."
+            exit 0
+          fi
+
+          git add Casks/zond.rb
+          git commit -m "zond ${VERSION}"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            push origin HEAD

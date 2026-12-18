@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Zond
+Comment=Local desktop REST and unary gRPC client
+Exec=/usr/bin/zond
+Icon=zond
+Terminal=false
+Categories=Development;Network;
+StartupWMClass=zond

@@ -1,0 +1,5 @@
+bin/
+dist/
+.zond.lock
+*.log
+.DS_Store
