@@ -4,7 +4,7 @@ Guidance for coding agents working in **Zond** (`github.com/pparshin/zond`), a l
 
 ## Setup & Prerequisites
 
-- **Go**: version matching `go.mod` (`1.27.4`), with `CGO_ENABLED=1` (required by Wails v3).
+- **Go**: version matching `go.mod` (`1.27.5`), with `CGO_ENABLED=1` (required by Wails v3).
 - **Platform dependencies** (Unix-only: macOS / Linux):
   - **macOS 13+**: Xcode Command Line Tools (`xcode-select --install`).
   - **Linux (Ubuntu 24.04+ / Debian 13+)**: `libgtk-4-dev`, `libwebkitgtk-6.0-dev`, `pkg-config` (plus `dpkg-dev` for `.deb` packaging).
