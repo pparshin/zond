@@ -1,4 +1,4 @@
-.PHONY: build build-release test lint fmt clean check
+.PHONY: build build-release build-windows test lint fmt clean check
 
 BINARY := zond
 BUILD_DIR := bin
@@ -20,6 +20,9 @@ build:
 
 build-release:
 	$(DARWIN_ENV) CGO_ENABLED=1 go build -trimpath -ldflags="-s -w $(VERSION_LDFLAGS) $(DARWIN_LDFLAGS)" -o $(BUILD_DIR)/$(BINARY) ./cmd/zond
+
+build-windows:
+	CGO_ENABLED=0 GOOS=windows GOARCH=$${ARCH:-amd64} go build -trimpath -ldflags="-s -w -H=windowsgui $(VERSION_LDFLAGS)" -o $(BUILD_DIR)/$(BINARY).exe ./cmd/zond
 
 test:
 	go test -race -count=1 ./...

@@ -727,3 +727,95 @@ func TestOpenAPIOneOfAndDeprecatedMetadata(t *testing.T) {
 		t.Errorf("expected non-required deprecated legacyFlag omitted from DefaultBody, got %v", bodyMap)
 	}
 }
+
+func TestOpenAPI_LocalRefPathResolutionCrossPlatform(t *testing.T) {
+	if got := filePathToURLPath(`C:\Users\dev\api\openapi.json`); got != "/C:/Users/dev/api/openapi.json" {
+		t.Fatalf("filePathToURLPath(windows) = %q", got)
+	}
+	if got := filePathToURLPath("/tmp/api/openapi.json"); got != "/tmp/api/openapi.json" {
+		t.Fatalf("filePathToURLPath(unix) = %q", got)
+	}
+
+	winRoot := filePathToURLPath(`C:\Users\dev\api`)
+	for _, tc := range []struct {
+		name            string
+		raw             string
+		root            string
+		caseInsensitive bool
+		want            string
+		wantErr         bool
+	}{
+		{
+			name:            "windows same case ref",
+			raw:             "/C:/Users/dev/api/schemas.json",
+			root:            winRoot,
+			caseInsensitive: true,
+			want:            "schemas.json",
+		},
+		{
+			name:            "windows different drive letter case",
+			raw:             "/c:/users/dev/api/sub/types.yaml",
+			root:            winRoot,
+			caseInsensitive: true,
+			want:            "sub/types.yaml",
+		},
+		{
+			name:            "windows drive path without leading slash",
+			raw:             `C:\Users\dev\api\schemas.json`,
+			root:            winRoot,
+			caseInsensitive: true,
+			want:            "schemas.json",
+		},
+		{
+			name:            "windows escape outside root",
+			raw:             "/C:/Users/dev/secret.json",
+			root:            winRoot,
+			caseInsensitive: true,
+			wantErr:         true,
+		},
+		{
+			name:            "windows different drive escape",
+			raw:             `D:\secret.json`,
+			root:            winRoot,
+			caseInsensitive: true,
+			wantErr:         true,
+		},
+		{
+			name:            "unix valid ref",
+			raw:             "/tmp/api/sub/schemas.json",
+			root:            "/tmp/api",
+			caseInsensitive: false,
+			want:            "sub/schemas.json",
+		},
+		{
+			name:            "unix escape outside root",
+			raw:             "/etc/passwd",
+			root:            "/tmp/api",
+			caseInsensitive: false,
+			wantErr:         true,
+		},
+		{
+			name:            "relative ref passthrough",
+			raw:             "schemas.json",
+			root:            winRoot,
+			caseInsensitive: true,
+			want:            "schemas.json",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := resolveLocalOpenAPIRefPath(tc.raw, tc.root, tc.caseInsensitive)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for %q, got %q", tc.raw, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error for %q: %v", tc.raw, err)
+			}
+			if got != tc.want {
+				t.Fatalf("resolveLocalOpenAPIRefPath(%q) = %q, want %q", tc.raw, got, tc.want)
+			}
+		})
+	}
+}

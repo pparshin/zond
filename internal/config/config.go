@@ -102,7 +102,8 @@ func Load(getenv func(string) string) (Paths, Settings, error) {
 }
 
 // ResolvePaths determines platform-standard directories per PLAN.md §6 & §8.
-// On macOS logs go to ~/Library/Logs/Zond; on Linux to $XDG_STATE_HOME/zond (~/.local/state/zond).
+// On macOS logs go to ~/Library/Logs/Zond; on Windows to %LocalAppData%\zond\logs;
+// on Linux to $XDG_STATE_HOME/zond (~/.local/state/zond).
 func ResolvePaths(getenv func(string) string) (Paths, error) {
 	if getenv == nil {
 		getenv = os.Getenv
@@ -119,22 +120,27 @@ func ResolvePaths(getenv func(string) string) (Paths, error) {
 	var logDir string
 	if override := getenv("ZOND_LOG_DIR"); override != "" {
 		logDir = override
-	} else if runtime.GOOS == "darwin" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return Paths{}, fmt.Errorf("resolve user home dir: %w", err)
-		}
-		logDir = filepath.Join(home, "Library", "Logs", "Zond")
 	} else {
-		stateHome := getenv("XDG_STATE_HOME")
-		if stateHome == "" {
+		switch runtime.GOOS {
+		case "darwin":
 			home, err := os.UserHomeDir()
 			if err != nil {
 				return Paths{}, fmt.Errorf("resolve user home dir: %w", err)
 			}
-			stateHome = filepath.Join(home, ".local", "state")
+			logDir = filepath.Join(home, "Library", "Logs", "Zond")
+		case "windows":
+			logDir = filepath.Join(cacheBase, AppName, "logs")
+		default:
+			stateHome := getenv("XDG_STATE_HOME")
+			if stateHome == "" {
+				home, err := os.UserHomeDir()
+				if err != nil {
+					return Paths{}, fmt.Errorf("resolve user home dir: %w", err)
+				}
+				stateHome = filepath.Join(home, ".local", "state")
+			}
+			logDir = filepath.Join(stateHome, AppName)
 		}
-		logDir = filepath.Join(stateHome, AppName)
 	}
 
 	cfgDir := filepath.Join(cfgBase, AppName)

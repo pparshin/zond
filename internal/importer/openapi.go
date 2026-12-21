@@ -16,6 +16,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -144,6 +145,7 @@ func ImportOpenAPIFile(
 		return ImportSnapshot{}, err
 	}
 
+	rootURLPath := filePathToURLPath(absRoot)
 	loader := openapi3.NewLoader()
 	loader.Context = ctx
 	loader.IsExternalRefsAllowed = true
@@ -151,16 +153,14 @@ func ImportOpenAPIFile(
 		if location.Scheme != "" && location.Scheme != "file" {
 			return nil, fmt.Errorf("remote $ref %q is not allowed when loading a local OpenAPI file", location.String())
 		}
-		p := filepath.ToSlash(location.Path)
-		// kin-openapi may pass either a path relative to rootDir or prefixed with absRoot.
-		rootSlash := filepath.ToSlash(absRoot)
-		if after, ok := strings.CutPrefix(p, rootSlash+"/"); ok {
-			p = after
+		rel, err := resolveLocalOpenAPIRefPath(location.Path, rootURLPath, runtime.GOOS == "windows")
+		if err != nil {
+			return nil, err
 		}
-		return readContained(p)
+		return readContained(rel)
 	}
 
-	docURI := &url.URL{Path: filepath.ToSlash(absFile)}
+	docURI := &url.URL{Path: filePathToURLPath(absFile)}
 	doc, err := parseOpenAPIDocument(rawMain, loader, docURI)
 	if err != nil {
 		return ImportSnapshot{}, err
@@ -178,6 +178,52 @@ func ImportOpenAPIFile(
 		ContentHash:  contentHash,
 		TrackedFiles: trackedList,
 	}, nil
+}
+
+// filePathToURLPath converts an OS filesystem path into a slash-prefixed URL path
+// so Windows drive letters (e.g. C:\api\spec.yaml -> /C:/api/spec.yaml) stay valid
+// across url.URL.ResolveReference and url.URL.String without scheme/./ ambiguity.
+func filePathToURLPath(p string) string {
+	slashed := strings.ReplaceAll(p, `\`, "/")
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	return slashed
+}
+
+func resolveLocalOpenAPIRefPath(rawPath, rootURLPath string, caseInsensitive bool) (string, error) {
+	p := strings.ReplaceAll(rawPath, `\`, "/")
+	if after, ok := trimOpenAPIRootPrefix(p, rootURLPath, caseInsensitive); ok {
+		return after, nil
+	}
+	if after, ok := trimOpenAPIRootPrefix(filePathToURLPath(p), rootURLPath, caseInsensitive); ok {
+		return after, nil
+	}
+	if strings.HasPrefix(p, "/") || isWindowsDrivePath(p) {
+		return "", fmt.Errorf("OpenAPI $ref escapes allowed root: %q", rawPath)
+	}
+	return p, nil
+}
+
+func trimOpenAPIRootPrefix(p, rootURLPath string, caseInsensitive bool) (string, bool) {
+	prefix := strings.TrimSuffix(rootURLPath, "/") + "/"
+	if len(p) < len(prefix) {
+		return "", false
+	}
+	if caseInsensitive {
+		if strings.EqualFold(p[:len(prefix)], prefix) {
+			return p[len(prefix):], true
+		}
+		return "", false
+	}
+	return strings.CutPrefix(p, prefix)
+}
+
+func isWindowsDrivePath(p string) bool {
+	if len(p) < 2 || p[1] != ':' {
+		return false
+	}
+	return (p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')
 }
 
 // ImportOpenAPIURL downloads and parses Swagger 2.0 or OpenAPI 3.0/3.1 from a URL template,

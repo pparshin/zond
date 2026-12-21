@@ -1,12 +1,8 @@
 package config
 
 import (
-	"context"
 	"os"
-	"os/exec"
-	"runtime"
 	"strings"
-	"time"
 )
 
 // ResolveLanguage resolves a user language preference ("system", "en", "ru")
@@ -43,10 +39,8 @@ func DetectSystemLanguage(getenv func(string) string) string {
 		return MatchSupportedLanguage(tag)
 	}
 
-	if runtime.GOOS == "darwin" {
-		if tag, ok := detectDarwinSystemLanguage(); ok {
-			return MatchSupportedLanguage(tag)
-		}
+	if tag, ok := detectOSSystemLanguage(); ok {
+		return MatchSupportedLanguage(tag)
 	}
 
 	return LanguageEn
@@ -70,17 +64,6 @@ func detectEnvLocale(getenv func(string) string) (string, bool) {
 		return v, true
 	}
 	return "", false
-}
-
-func detectDarwinSystemLanguage() (string, bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-
-	out, err := exec.CommandContext(ctx, "defaults", "read", "-g", "AppleLanguages").Output()
-	if err != nil {
-		return "", false
-	}
-	return parseAppleLanguagesOutput(string(out))
 }
 
 func parseAppleLanguagesOutput(out string) (string, bool) {
