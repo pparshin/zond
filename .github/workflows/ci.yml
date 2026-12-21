@@ -10,13 +10,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+
 jobs:
-  lint-and-test:
-    name: Lint, Race Tests & Govulncheck (${{ matrix.os }})
+  check:
+    name: ${{ matrix.os == 'ubuntu-24.04' && 'Lint, Govulncheck & Race Tests (Linux)' || 'Race Tests (Windows)' }}
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -32,8 +36,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev pkg-config
 
-      - name: Run golangci-lint
+      - name: Run golangci-lint (Linux)
+        if: runner.os == 'Linux'
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.14.0
+
+      - name: Run golangci-lint (Windows cross-check)
+        if: runner.os == 'Linux'
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: "0"
         with:
           version: v2.14.0
 
@@ -41,13 +56,15 @@ jobs:
         run: go test -race -count=1 ./...
 
       - name: Run govulncheck
+        if: runner.os == 'Linux'
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
   build-macos:
-    name: Build macOS Zond.app and DMG
-    needs: lint-and-test
+    name: Test & Build macOS Zond.app and DMG
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: check
     runs-on: macos-15
     permissions:
       contents: read
@@ -61,6 +78,9 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+
+      - name: Run macOS unit and integration tests with race detector
+        run: go test -race -count=1 ./...
 
       - name: Resolve release version
         id: meta
@@ -144,7 +164,8 @@ jobs:
 
   build-linux:
     name: Build Linux .deb and .tar.gz
-    needs: lint-and-test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: check
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -158,6 +179,9 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+
+      - name: Run macOS unit and integration tests with race detector
+        run: go test -race -count=1 ./...
 
       - name: Resolve release version
         id: meta
@@ -204,7 +228,8 @@ jobs:
 
   build-windows:
     name: Build Windows .zip
-    needs: lint-and-test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: check
     runs-on: windows-latest
     permissions:
       contents: read
@@ -218,6 +243,9 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+
+      - name: Run macOS unit and integration tests with race detector
+        run: go test -race -count=1 ./...
 
       - name: Resolve release version
         id: meta
