@@ -42,7 +42,7 @@ Zond создан для повседневной работы с API, где к
   - Умное слияние сохраняет все пользовательские варианты запросов, помечает затронутые варианты статусом «требует проверки» (с кнопкой **Отправить всё равно») и архивирует исчезнувшие операции с возможностью перепривязки.
 - **Окружения, авторизация и секреты в хранилище ОС**
   - Произвольные окружения в рамках workspace (`dev`, `stage`, `qa` и др.) с однопроходной подстановкой переменных `{{var}}`.
-  - Хранение секретов в **macOS Keychain** или **Linux Secret Service** (`go-keyring`) с fallback в память сессии — секреты никогда не пишутся в JSON workspace, экспорт, черновики, кеш или журналы.
+  - Хранение секретов в **macOS Keychain**, **Linux Secret Service** или **Windows Credential Manager** (`go-keyring`) с fallback в память сессии — секреты никогда не пишутся в JSON workspace, экспорт, черновики, кеш или журналы.
   - Ручная Bearer-авторизация и автоматический вход через HTTP с извлечением значений по RFC 6901 JSON Pointer и дедупликацией через `singleflight`.
 - **Строгий контроль сети и TLS**
   - Доверенные получатели секретов для каждого окружения с connect-time проверкой IP (блокировка link-local / cloud metadata диапазонов и DNS rebinding).
@@ -56,7 +56,7 @@ Zond создан для повседневной работы с API, где к
 
 ## Установка
 
-Zond поддерживает **macOS 13+** и **Linux** (Ubuntu 24.04+ / Debian 13+ или совместимые дистрибутивы с GTK4 и WebKitGTK 6.0).
+Zond поддерживает **macOS 13+**, **Linux** (Ubuntu 24.04+ / Debian 13+ или совместимые дистрибутивы с GTK4 и WebKitGTK 6.0) и **Windows 10/11** (с Microsoft Edge WebView2 Runtime).
 
 ### Готовые сборки
 
@@ -99,17 +99,23 @@ cd zond-<version>-linux-amd64
 ./zond
 ```
 
+#### Windows (10/11, `amd64`)
+
+1. Скачайте `zond-<version>-windows-amd64.zip` и распакуйте архив.
+2. Запустите `zond.exe` (требуется [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/), предустановлен в Windows 11 и актуальной Windows 10).
+
 ### Сборка из исходников
 
 #### Требования
 
-- **Go 1.27+** (в соответствии с `go.mod`, с `CGO_ENABLED=1`)
+- **Go 1.27+** (в соответствии с `go.mod`; `CGO_ENABLED=1` на macOS/Linux, `CGO_ENABLED=0` на Windows)
 - **macOS 13+**: Xcode Command Line Tools (`xcode-select --install`)
 - **Linux (Ubuntu 24.04+ / Debian 13+)**:
   ```bash
   sudo apt update && sudo apt install -y libgtk-4-dev libwebkitgtk-6.0-dev pkg-config
   ```
   *(Для сборки `.deb`-пакетов дополнительно установите `dpkg-dev`.)*
+- **Windows 10/11**: Microsoft Edge WebView2 Runtime (опционально `go-winres` для встраивания иконки `.ico` и метаданных версии в `zond.exe`)
 
 #### Сборка и запуск
 
@@ -136,6 +142,9 @@ make build-release
 # Linux .deb и .tar.gz
 ./packaging/linux/build_deb.sh
 ./packaging/linux/build_tarball.sh
+
+# Windows .zip (поддерживает кросс-сборку с macOS/Linux, либо build_zip.ps1 на Windows)
+./packaging/windows/build_zip.sh
 ```
 
 #### Тесты и линтер
@@ -148,7 +157,7 @@ make check  # Форматирование, линтер и тесты
 
 ## Горячие клавиши
 
-| Действие | macOS | Linux |
+| Действие | macOS | Linux / Windows |
 | --- | --- | --- |
 | Отправить запрос | `⌘ + Enter` | `Ctrl + Enter` |
 | Сохранить запрос или вариант | `⌘ + S` | `Ctrl + S` |
@@ -164,6 +173,7 @@ make check  # Форматирование, линтер и тесты
 - **Журнал**:
   - macOS: `~/Library/Logs/Zond/zond.log`
   - Linux: `~/.local/state/zond/zond.log`
+  - Windows: `%LocalAppData%\zond\logs\zond.log`
   - Ротация по размеру; переопределяется через `ZOND_LOG_DIR`, также открывается через **Справка → Открыть журнал**.
 - **Настройки и локальные привязки**: каталог `zond` внутри `os.UserConfigDir()` (переопределяется через `ZOND_CONFIG_DIR`).
 - **Черновики, кеш Reflection и последние ответы**: каталог `zond` внутри `os.UserCacheDir()` (переопределяется через `ZOND_CACHE_DIR`).

@@ -42,7 +42,7 @@ Zond is built for day-to-day API development where contracts change often, envir
   - Smart merging preserves all user-defined request variants, flags affected variants as *needs review* (with a **Send anyway** option), and archives removed operations so you can rebind them later.
 - **Environments, auth & OS keyring secrets**
   - Manage per-workspace environments (`dev`, `stage`, `qa`, etc.) with single-pass `{{var}}` interpolation.
-  - Store secrets in **macOS Keychain** or **Linux Secret Service** (`go-keyring`) with in-memory session fallback—never written to workspace JSON, exports, drafts, caches, or logs.
+  - Store secrets in **macOS Keychain**, **Linux Secret Service**, or **Windows Credential Manager** (`go-keyring`) with in-memory session fallback—never written to workspace JSON, exports, drafts, caches, or logs.
   - Built-in manual Bearer auth and automatic HTTP login with RFC 6901 JSON Pointer extraction and `singleflight` deduplication.
 - **Strict network & TLS controls**
   - Trusted secret recipients per environment with connect-time IP verification (blocking cloud metadata / link-local ranges and DNS rebinding).
@@ -56,7 +56,7 @@ Zond is built for day-to-day API development where contracts change often, envir
 
 ## Installation
 
-Zond currently supports **macOS 13+** and **Linux** (Ubuntu 24.04+ / Debian 13+ or equivalent with GTK4 and WebKitGTK 6.0).
+Zond supports **macOS 13+**, **Linux** (Ubuntu 24.04+ / Debian 13+ or equivalent with GTK4 and WebKitGTK 6.0), and **Windows 10/11** (with Microsoft Edge WebView2 Runtime).
 
 ### Download a Prebuilt Release
 
@@ -99,17 +99,23 @@ cd zond-<version>-linux-amd64
 ./zond
 ```
 
+#### Windows (10/11, `amd64`)
+
+1. Download `zond-<version>-windows-amd64.zip` and extract it.
+2. Run `zond.exe` (requires [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/), preinstalled on Windows 11 and updated Windows 10).
+
 ### Build from Source
 
 #### Prerequisites
 
-- **Go 1.27+** (matching `go.mod`, with `CGO_ENABLED=1`)
+- **Go 1.27+** (matching `go.mod`; `CGO_ENABLED=1` on macOS/Linux, `CGO_ENABLED=0` on Windows)
 - **macOS 13+**: Xcode Command Line Tools (`xcode-select --install`)
 - **Linux (Ubuntu 24.04+ / Debian 13+)**:
   ```bash
   sudo apt update && sudo apt install -y libgtk-4-dev libwebkitgtk-6.0-dev pkg-config
   ```
   *(Install `dpkg-dev` as well if you plan to build `.deb` packages.)*
+- **Windows 10/11**: Microsoft Edge WebView2 Runtime (optionally `go-winres` to embed the `.ico` icon and version metadata into `zond.exe`)
 
 #### Build and Run
 
@@ -136,6 +142,9 @@ make build-release
 # Linux .deb and .tar.gz
 ./packaging/linux/build_deb.sh
 ./packaging/linux/build_tarball.sh
+
+# Windows portable .zip (cross-compilable from macOS/Linux, or run build_zip.ps1 on Windows)
+./packaging/windows/build_zip.sh
 ```
 
 #### Tests & Linting
@@ -148,7 +157,7 @@ make check  # Format, lint, and test
 
 ## Keyboard Shortcuts
 
-| Action | macOS | Linux |
+| Action | macOS | Linux / Windows |
 | --- | --- | --- |
 | Send request | `⌘ + Enter` | `Ctrl + Enter` |
 | Save request or variant | `⌘ + S` | `Ctrl + S` |
@@ -164,6 +173,7 @@ make check  # Format, lint, and test
 - **Logs**:
   - macOS: `~/Library/Logs/Zond/zond.log`
   - Linux: `~/.local/state/zond/zond.log`
+  - Windows: `%LocalAppData%\zond\logs\zond.log`
   - Size-rotated; override with `ZOND_LOG_DIR` or open via **Help → Open Log Folder**.
 - **Settings & local bindings**: `zond` directory inside `os.UserConfigDir()` (override with `ZOND_CONFIG_DIR`).
 - **Drafts, reflection cache & last responses**: `zond` directory inside `os.UserCacheDir()` (override with `ZOND_CACHE_DIR`).

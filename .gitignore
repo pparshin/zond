@@ -3,3 +3,4 @@ dist/
 .zond.lock
 *.log
 .DS_Store
+cmd/zond/*.syso

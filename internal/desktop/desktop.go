@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sync/atomic"
 
@@ -38,11 +39,17 @@ func Run(ctx context.Context, svc *app.Service, logger *slog.Logger) error {
 		return err
 	}
 
+	var winOpts application.WindowsOptions
+	if cacheDir := svc.Paths().CacheDir; cacheDir != "" {
+		winOpts.WebviewUserDataPath = filepath.Join(cacheDir, "webview2")
+	}
+
 	wailsApp := application.New(application.Options{
 		Name:        "Zond",
 		Description: "Local desktop REST and unary gRPC client",
 		Icon:        appIcon,
 		Logger:      logger,
+		Windows:     winOpts,
 		Services: []application.Service{
 			application.NewService(bridge),
 		},
@@ -72,13 +79,17 @@ func Run(ctx context.Context, svc *app.Service, logger *slog.Logger) error {
 	})
 
 	mainWin = wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:      "main",
-		Title:     "Zond",
-		Width:     1360,
-		Height:    860,
-		MinWidth:  920,
-		MinHeight: 620,
-		URL:       "/",
+		Name:               "main",
+		Title:              "Zond",
+		Width:              1360,
+		Height:             860,
+		MinWidth:           920,
+		MinHeight:          620,
+		URL:                "/",
+		UseApplicationMenu: true,
+		Windows: application.WindowsWindow{
+			Theme: application.SystemDefault,
+		},
 	})
 	bridge.attachWindow(mainWin)
 
@@ -184,8 +195,12 @@ func buildAppMenu(wailsApp *application.App, svc *app.Service, bridge *Bridge, l
 }
 
 func openInOSFileManager(dir string) error {
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		return exec.Command("open", dir).Start()
+	case "windows":
+		return exec.Command("explorer.exe", dir).Start()
+	default:
+		return exec.Command("xdg-open", dir).Start()
 	}
-	return exec.Command("xdg-open", dir).Start()
 }

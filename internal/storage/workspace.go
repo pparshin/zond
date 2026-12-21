@@ -248,7 +248,7 @@ func RemoveWorkspaceFiles(dir string, managed bool) error {
 	onlyZond := true
 	for _, e := range entries {
 		switch e.Name() {
-		case "zond.json", "collections", "environments", ".zond.lock", ".backups", ".DS_Store":
+		case "zond.json", "collections", "environments", ".zond.lock", ".backups", ".DS_Store", "Thumbs.db", "desktop.ini":
 		default:
 			onlyZond = false
 		}
