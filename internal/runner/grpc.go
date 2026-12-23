@@ -78,6 +78,7 @@ func (e *Engine) executeGRPC(ctx context.Context, rc RunContext) domain.Executio
 	authRes, err := e.authMgr.Resolve(ctx, auth.ResolveInput{
 		WorkspaceID:    rc.WorkspaceID,
 		Environment:    rc.Environment,
+		CollectionID:   rc.Request.CollectionID,
 		ProfileID:      rc.Request.AuthProfileID,
 		Protocol:       domain.ProtocolGRPC,
 		Bindings:       rc.Bindings,

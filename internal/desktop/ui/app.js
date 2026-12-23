@@ -344,15 +344,30 @@ async function setActiveEnv(name) {
   }
 }
 
+function formatAuthProfileOption(p) {
+  return `${p.name || p.id} · ${p.mode === "auto-login" ? t("auth.autoLoginTag") : "Bearer"}`;
+}
+
 function renderAuthSelector() {
   const sel = $("req-auth-select");
   const env = currentEnv();
+  const colId = state.currentReq?.collectionId || state.activeColId || "";
+  const colAuthId = colId ? (env?.collectionAuth?.[colId] || "") : "";
   const currentVal = state.currentReq?.authProfileId || "";
+  let defaultLabel = t("auth.envDefault");
+  if (colAuthId === "none") {
+    defaultLabel = t("auth.colDefaultNamed", { name: t("auth.noAuth") });
+  } else if (colAuthId) {
+    const colProf = (env?.authProfiles || []).find((p) => p.id === colAuthId);
+    defaultLabel = colProf
+      ? t("auth.colDefaultNamed", { name: colProf.name || colProf.id })
+      : t("auth.colDefault");
+  }
   sel.textContent = "";
-  sel.appendChild(el("option", { value: "", text: t("auth.envDefault") }));
+  sel.appendChild(el("option", { value: "", text: defaultLabel }));
   sel.appendChild(el("option", { value: "none", text: t("auth.noAuth") }));
   for (const p of env?.authProfiles || []) {
-    const opt = el("option", { value: p.id, text: `${p.name} · ${p.mode === "auto-login" ? t("auth.autoLoginTag") : "Bearer"}` });
+    const opt = el("option", { value: p.id, text: formatAuthProfileOption(p) });
     if (p.id === currentVal) opt.selected = true;
     sel.appendChild(opt);
   }
@@ -2661,12 +2676,13 @@ function promptAndRetrySourceSync(colId, sourceId, envName, trustPrompt, opts = 
   });
 }
 
-async function refreshAuthTokenWithTrust(envName, profileId, allowLinkLocal = false) {
+async function refreshAuthTokenWithTrust(envName, colId, profileId, allowLinkLocal = false) {
   try {
-    const prompt = await callBridge("RefreshAuthToken", envName, profileId, allowLinkLocal);
+    const prompt = await callBridge("RefreshAuthToken", envName, colId || "", profileId || "", allowLinkLocal);
     if (prompt) {
       openTrustPromptModal(prompt, () => refreshAuthTokenWithTrust(
         envName,
+        colId,
         profileId,
         allowLinkLocal || prompt.reason === "link_local",
       ), { confirmText: t("trust.trustAndRefresh") });
@@ -2999,6 +3015,18 @@ function cleanCollectionVarsMap(map) {
   return out;
 }
 
+function cleanCollectionAuthMap(map, authProfiles) {
+  const valid = new Set((authProfiles || []).map((p) => (p.id || "").trim()).filter(Boolean));
+  const out = {};
+  for (const [colId, rawId] of Object.entries(map || {})) {
+    const id = String(rawId || "").trim();
+    if (!id) continue;
+    if (id !== "none" && !valid.has(id)) continue;
+    out[colId] = id;
+  }
+  return out;
+}
+
 function collectionVarPlaceholder(name) {
   const n = (name || "").trim();
   if (n === "grpcTarget") return "service.dev:50051";
@@ -3006,7 +3034,20 @@ function collectionVarPlaceholder(name) {
   return t("common.value");
 }
 
-function renderCollectionOverrideBlock({ iconNode, title, badge, sub, vars, onAdd, onRemove, focusRow }) {
+function renderCollectionOverrideBlock({
+  iconNode,
+  title,
+  badge,
+  sub,
+  vars,
+  authProfiles,
+  defaultAuthProfileId,
+  authProfileId,
+  onAuthChange,
+  onAdd,
+  onRemove,
+  focusRow,
+}) {
   const hasBaseURL = vars.some((v) => (v.name || "").trim() === "baseURL");
   const head = el("div", { class: "col-override-head" },
     iconNode,
@@ -3029,6 +3070,25 @@ function renderCollectionOverrideBlock({ iconNode, title, badge, sub, vars, onAd
   );
 
   const block = el("div", { class: "col-override-block" }, head);
+  const profiles = authProfiles || [];
+  if (onAuthChange && (profiles.length > 0 || authProfileId)) {
+    const defProf = defaultAuthProfileId ? profiles.find((p) => p.id === defaultAuthProfileId) : null;
+    const defLabel = defProf
+      ? t("auth.envDefaultNamed", { name: defProf.name || defProf.id })
+      : t("auth.envDefault");
+    const authSel = el("select", { class: "select select-sm col-override-auth-select" },
+      el("option", { value: "", text: defLabel }),
+      el("option", { value: "none", text: t("auth.noAuth") }),
+      ...profiles.map((p) => el("option", { value: p.id, text: formatAuthProfileOption(p) })),
+    );
+    const hasSelected = authProfileId === "none" || profiles.some((p) => p.id === authProfileId);
+    authSel.value = hasSelected ? authProfileId : "";
+    authSel.addEventListener("change", () => onAuthChange(authSel.value));
+    block.appendChild(el("div", { class: "col-override-auth" },
+      el("span", { class: "col-override-auth-label" }, icon("key", 13), t("auth.profileLabel")),
+      authSel,
+    ));
+  }
   if (vars.length > 0) {
     const table = el("div", { class: "kv kv-flush" },
       el("div", { class: "kv-row kv-col-var kv-head" }, el("span", { text: t("common.name") }), el("span", { text: t("common.value") }), el("span")),
@@ -3092,8 +3152,10 @@ function openCollectionVarsModal(col) {
   }
 
   const workingByEnv = {};
+  const authByEnv = {};
   for (const env of envs) {
     workingByEnv[env.name] = structuredClone(env.collectionVars?.[col.id] || []);
+    authByEnv[env.name] = env.collectionAuth?.[col.id] || "";
   }
 
   const listWrap = el("div", { class: "col-vars-modal-list" });
@@ -3101,8 +3163,9 @@ function openCollectionVarsModal(col) {
     listWrap.textContent = "";
     for (const env of envs) {
       const vars = workingByEnv[env.name];
+      const authProfileId = authByEnv[env.name] || "";
       const defaultBase = (env.variables || []).find((v) => v.name === "baseURL" && !v.secret)?.value || "";
-      const sub = vars.length === 0
+      const sub = (vars.length === 0 && !authProfileId)
         ? (defaultBase ? t("env.defaultValue", { value: defaultBase }) : t("env.inheritsEnv"))
         : "";
       listWrap.appendChild(renderCollectionOverrideBlock({
@@ -3111,6 +3174,13 @@ function openCollectionVarsModal(col) {
         badge: env.name === state.activeEnv ? el("span", { class: "badge badge-accent", text: t("common.active") }) : null,
         sub,
         vars,
+        authProfiles: env.authProfiles || [],
+        defaultAuthProfileId: env.defaultAuthProfileId || "",
+        authProfileId,
+        onAuthChange: (nextId) => {
+          authByEnv[env.name] = nextId;
+          render();
+        },
         onAdd: (presetName) => {
           vars.push({ name: presetName || "", value: "", secret: false });
           render({ envName: env.name, focusVal: !!presetName });
@@ -3141,8 +3211,10 @@ function openCollectionVarsModal(col) {
         for (const env of envs) {
           const cleaned = cleanCollectionVarsList(workingByEnv[env.name]);
           const original = cleanCollectionVarsList(env.collectionVars?.[col.id]);
-          if (JSON.stringify(cleaned) === JSON.stringify(original)) continue;
-          await callBridge("SaveCollectionEnvVars", col.id, env.name, cleaned);
+          const nextAuth = (authByEnv[env.name] || "").trim();
+          const origAuth = (env.collectionAuth?.[col.id] || "").trim();
+          if (JSON.stringify(cleaned) === JSON.stringify(original) && nextAuth === origAuth) continue;
+          await callBridge("SaveCollectionEnvOverrides", col.id, env.name, cleaned, nextAuth);
         }
         closeModal();
         showToast(t("toast.colVarsSaved", { name: col.name }));
@@ -3216,6 +3288,7 @@ function renderEnvSection(ctx) {
     };
   });
   working.collectionVars = working.collectionVars || {};
+  working.collectionAuth = working.collectionAuth || {};
   working.authProfiles = working.authProfiles || [];
   working.tlsProfile = working.tlsProfile || { mode: "system" };
 
@@ -3430,12 +3503,14 @@ function renderEnvSection(ctx) {
 
   // Per-collection overrides
   const cols = state.ws?.collections || [];
+  let renderColOverrides = null;
   if (cols.length > 0) {
     const colOverridesList = el("div", { class: "col-overrides-list" });
-    const renderColOverrides = (focusTarget) => {
+    renderColOverrides = (focusTarget) => {
       colOverridesList.textContent = "";
       for (const col of cols) {
         const list = working.collectionVars[col.id] || [];
+        const colAuthId = working.collectionAuth[col.id] || "";
         const ensureList = () => {
           if (!working.collectionVars[col.id]) working.collectionVars[col.id] = [];
           return working.collectionVars[col.id];
@@ -3443,8 +3518,16 @@ function renderEnvSection(ctx) {
         const block = renderCollectionOverrideBlock({
           iconNode: icon("layers", 14),
           title: col.name,
-          sub: list.length === 0 ? t("env.inheritsEnv") : "",
+          sub: (list.length === 0 && !colAuthId) ? t("env.inheritsEnv") : "",
           vars: list,
+          authProfiles: working.authProfiles,
+          defaultAuthProfileId: working.defaultAuthProfileId || "",
+          authProfileId: colAuthId,
+          onAuthChange: (nextId) => {
+            if (nextId) working.collectionAuth[col.id] = nextId;
+            else delete working.collectionAuth[col.id];
+            renderColOverrides();
+          },
           onAdd: (presetName) => {
             const arr = ensureList();
             arr.push({ name: presetName || "", value: "", secret: false });
@@ -3517,7 +3600,7 @@ function renderEnvSection(ctx) {
     }
     working.authProfiles.forEach((p, idx) => {
       const isDefault = working.defaultAuthProfileId === p.id;
-      const nameInp = el("input", { type: "text", class: "input input-sm", value: p.name || "", placeholder: t("env.profileNamePlaceholder"), oninput: (e) => { p.name = e.target.value; } });
+      const nameInp = el("input", { type: "text", class: "input input-sm", value: p.name || "", placeholder: t("env.profileNamePlaceholder"), oninput: (e) => { p.name = e.target.value; renderColOverrides?.(); } });
       const modeSel = el("select", { class: "select select-sm" },
         el("option", { value: "bearer", text: t("env.manualBearer") }),
         el("option", { value: "auto-login", text: t("env.autoLogin") }),
@@ -3534,10 +3617,20 @@ function renderEnvSection(ctx) {
           };
         }
         renderAuthProfiles();
+        renderColOverrides?.();
       });
       const defSw = el("input", { type: "checkbox", class: "switch", checked: isDefault });
-      defSw.addEventListener("change", () => { working.defaultAuthProfileId = defSw.checked ? p.id : ""; renderAuthProfiles(); });
-      const del = iconButton("trash", t("env.deleteProfileTitle"), () => { working.authProfiles.splice(idx, 1); renderAuthProfiles(); }, "icon-btn sm danger", 14);
+      defSw.addEventListener("change", () => { working.defaultAuthProfileId = defSw.checked ? p.id : ""; renderAuthProfiles(); renderColOverrides?.(); });
+      const del = iconButton("trash", t("env.deleteProfileTitle"), () => {
+        const removedId = p.id;
+        working.authProfiles.splice(idx, 1);
+        if (working.defaultAuthProfileId === removedId) working.defaultAuthProfileId = "";
+        for (const colId of Object.keys(working.collectionAuth)) {
+          if (working.collectionAuth[colId] === removedId) delete working.collectionAuth[colId];
+        }
+        renderAuthProfiles();
+        renderColOverrides?.();
+      }, "icon-btn sm danger", 14);
 
       const block = el("div", { class: "auth-profile" },
         el("div", { class: "form-row" }, nameInp, modeSel,
@@ -3594,6 +3687,7 @@ function renderEnvSection(ctx) {
         onClick: () => {
           working.authProfiles.push({ id: "auth_" + Date.now(), name: "Auth", mode: "bearer", bearerSecret: "bearer_token" });
           renderAuthProfiles();
+          renderColOverrides?.();
         },
       })),
     el("div", { class: "card-body flush" }, authList),
@@ -3654,6 +3748,7 @@ function renderEnvSection(ctx) {
               ...working,
               variables: cleanVars,
               collectionVars: cleanCollectionVarsMap(working.collectionVars),
+              collectionAuth: cleanCollectionAuthMap(working.collectionAuth, working.authProfiles),
             };
             await callBridge("SaveEnvironmentWithSecrets", payload, secretChanges);
             showToast(t("toast.envSaved"));
@@ -4884,7 +4979,8 @@ function initUI() {
   });
   $("btn-refresh-token").addEventListener("click", async () => {
     if (!state.activeEnv) { showToast(t("toast.selectEnvFirst"), "info"); return; }
-    await refreshAuthTokenWithTrust(state.activeEnv, state.currentReq?.authProfileId || "", false);
+    const colId = state.currentReq?.collectionId || state.activeColId || "";
+    await refreshAuthTokenWithTrust(state.activeEnv, colId, state.currentReq?.authProfileId || "", false);
   });
 
   // Response actions

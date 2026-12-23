@@ -40,6 +40,7 @@ func (e *Engine) executeHTTP(ctx context.Context, rc RunContext) domain.Executio
 	authRes, err := e.authMgr.Resolve(ctx, auth.ResolveInput{
 		WorkspaceID:    rc.WorkspaceID,
 		Environment:    rc.Environment,
+		CollectionID:   rc.Request.CollectionID,
 		ProfileID:      rc.Request.AuthProfileID,
 		Protocol:       domain.ProtocolHTTP,
 		Bindings:       rc.Bindings,

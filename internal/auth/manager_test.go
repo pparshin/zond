@@ -247,3 +247,65 @@ func TestAutoLoginSingleflightExpiryAndNoSecretLeak(t *testing.T) {
 		t.Fatalf("secret leaked into logs: %s", logs)
 	}
 }
+
+func TestResolveCollectionAuthPrecedence(t *testing.T) {
+	secStore := secrets.NewMemoryStore()
+	_ = secStore.Set("ws1", "dev", "default_tok", "DEFAULT_TOKEN")
+	_ = secStore.Set("ws1", "dev", "admin_tok", "ADMIN_TOKEN")
+	_ = secStore.Set("ws1", "dev", "req_tok", "REQ_TOKEN")
+
+	pool := netguard.NewClientPool()
+	defer pool.InvalidateAll()
+
+	mgr, err := NewManager(secStore, pool)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+
+	env := domain.Environment{
+		Name:                 "dev",
+		DefaultAuthProfileID: "p_default",
+		CollectionAuth: map[string]string{
+			"col_admin":  "p_admin",
+			"col_public": "none",
+		},
+		AuthProfiles: []domain.AuthProfile{
+			{ID: "p_default", Name: "Default", Mode: domain.AuthModeBearer, BearerSecret: "default_tok"},
+			{ID: "p_admin", Name: "Admin", Mode: domain.AuthModeBearer, BearerSecret: "admin_tok"},
+			{ID: "p_req", Name: "Req", Mode: domain.AuthModeBearer, BearerSecret: "req_tok"},
+		},
+	}
+
+	tests := []struct {
+		name      string
+		colID     string
+		profileID string
+		wantUsed  bool
+		wantTok   string
+	}{
+		{name: "inherit env default", colID: "col_other", wantUsed: true, wantTok: "DEFAULT_TOKEN"},
+		{name: "collection override beats env default", colID: "col_admin", wantUsed: true, wantTok: "ADMIN_TOKEN"},
+		{name: "collection none disables env default", colID: "col_public", wantUsed: false},
+		{name: "explicit request profile beats collection override", colID: "col_admin", profileID: "p_req", wantUsed: true, wantTok: "REQ_TOKEN"},
+		{name: "explicit request none beats collection override", colID: "col_admin", profileID: "none", wantUsed: false},
+		{name: "explicit request profile beats collection none", colID: "col_public", profileID: "p_admin", wantUsed: true, wantTok: "ADMIN_TOKEN"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := mgr.Resolve(t.Context(), ResolveInput{
+				WorkspaceID:  "ws1",
+				Environment:  env,
+				CollectionID: tc.colID,
+				ProfileID:    tc.profileID,
+				Protocol:     domain.ProtocolHTTP,
+			})
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if res.UsedAuth != tc.wantUsed || res.Token != tc.wantTok {
+				t.Fatalf("got UsedAuth=%v Token=%q; want UsedAuth=%v Token=%q", res.UsedAuth, res.Token, tc.wantUsed, tc.wantTok)
+			}
+		})
+	}
+}

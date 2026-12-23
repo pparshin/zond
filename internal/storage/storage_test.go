@@ -97,6 +97,16 @@ func TestWorkspaceRevisionAndSecretStripping(t *testing.T) {
 				{Name: "baseURL", Value: "https://evil.example"},
 			},
 		},
+		AuthProfiles: []domain.AuthProfile{
+			{ID: "prof_admin", Name: "Admin", Mode: domain.AuthModeBearer, BearerSecret: "pass"},
+		},
+		CollectionAuth: map[string]string{
+			"col_admin":   " prof_admin ",
+			"col_public":  "none",
+			"col_stale":   "deleted_profile",
+			"col_empty":   "   ",
+			"../bad_auth": "prof_admin",
+		},
 	}
 	if err := ws.SaveEnvironment(env); err != nil {
 		t.Fatalf("save env: %v", err)
@@ -116,6 +126,9 @@ func TestWorkspaceRevisionAndSecretStripping(t *testing.T) {
 	adminVars := loadedEnv.CollectionVars["col_admin"]
 	if len(adminVars) != 2 || adminVars[0].Name != "baseURL" || adminVars[0].Value != "https://admin.dev.example" || !adminVars[1].Secret || adminVars[1].Value != "" {
 		t.Fatalf("unexpected sanitized admin vars: %+v", adminVars)
+	}
+	if len(loadedEnv.CollectionAuth) != 2 || loadedEnv.CollectionAuth["col_admin"] != "prof_admin" || loadedEnv.CollectionAuth["col_public"] != "none" {
+		t.Fatalf("unexpected sanitized collection auth map: %+v", loadedEnv.CollectionAuth)
 	}
 	if changed, _ := ws.DetectExternalChanges(); len(changed) != 0 {
 		t.Fatalf("expected no external changes, got %v", changed)

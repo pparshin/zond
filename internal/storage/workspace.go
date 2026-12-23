@@ -530,6 +530,7 @@ func (w *Workspace) SaveEnvironment(env domain.Environment) error {
 	}
 	env.Variables = stripSecretValues(env.Variables)
 	env.CollectionVars = sanitizeCollectionVars(env.CollectionVars)
+	env.CollectionAuth = sanitizeCollectionAuth(env.CollectionAuth, env.AuthProfiles)
 
 	path := filepath.Join(w.dir, "environments", env.Name+".json")
 	data, err := json.MarshalIndent(env, "", "  ")
@@ -793,6 +794,38 @@ func sanitizeCollectionVars(raw map[string][]domain.Variable) map[string][]domai
 		if len(filtered) > 0 {
 			cleaned[colID] = filtered
 		}
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	return cleaned
+}
+
+func sanitizeCollectionAuth(raw map[string]string, profiles []domain.AuthProfile) map[string]string {
+	if len(raw) == 0 {
+		return nil
+	}
+	validProfiles := make(map[string]struct{}, len(profiles))
+	for _, p := range profiles {
+		if id := strings.TrimSpace(p.ID); id != "" {
+			validProfiles[id] = struct{}{}
+		}
+	}
+	cleaned := make(map[string]string, len(raw))
+	for colID, profileID := range raw {
+		if ValidateID(colID) != nil {
+			continue
+		}
+		profileID = strings.TrimSpace(profileID)
+		if profileID == "" {
+			continue
+		}
+		if profileID != "none" {
+			if _, ok := validProfiles[profileID]; !ok {
+				continue
+			}
+		}
+		cleaned[colID] = profileID
 	}
 	if len(cleaned) == 0 {
 		return nil

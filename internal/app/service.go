@@ -410,10 +410,13 @@ func (s *Service) DeleteCollection(id string) error {
 	if envs, lErr := ws.ListEnvironments(); lErr == nil {
 		wsID := ws.Meta().ID
 		for _, env := range envs {
-			if _, ok := env.CollectionVars[id]; !ok {
+			_, hasVars := env.CollectionVars[id]
+			_, hasAuth := env.CollectionAuth[id]
+			if !hasVars && !hasAuth {
 				continue
 			}
 			delete(env.CollectionVars, id)
+			delete(env.CollectionAuth, id)
 			if sErr := ws.SaveEnvironment(env); sErr != nil {
 				s.logger.Warn("failed to clean up collection overrides from environment", "collection_id", id, "env", env.Name, "error", sErr)
 				continue
@@ -722,6 +725,56 @@ func (s *Service) SaveCollectionEnvVars(colID, envName string, vars []domain.Var
 		delete(env.CollectionVars, colID)
 	} else {
 		env.CollectionVars[colID] = vars
+	}
+	if err := ws.SaveEnvironment(env); err != nil {
+		return err
+	}
+	s.authMgr.InvalidateEnvironment(ws.Meta().ID, env.Name)
+	s.clientPool.InvalidateAll()
+	return nil
+}
+
+// SaveCollectionEnvOverrides updates collection-scoped variable and auth profile overrides inside an environment.
+func (s *Service) SaveCollectionEnvOverrides(colID, envName string, vars []domain.Variable, authProfileID string) error {
+	ws, err := s.currentWorkspace()
+	if err != nil {
+		return err
+	}
+	if err := storage.ValidateID(colID); err != nil {
+		return err
+	}
+	env, err := ws.LoadEnvironment(envName)
+	if err != nil {
+		return err
+	}
+	authProfileID = strings.TrimSpace(authProfileID)
+	if authProfileID != "" && authProfileID != "none" {
+		found := false
+		for _, p := range env.AuthProfiles {
+			if p.ID == authProfileID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("auth profile %q not found in environment %q", authProfileID, envName)
+		}
+	}
+	if env.CollectionVars == nil {
+		env.CollectionVars = make(map[string][]domain.Variable)
+	}
+	if len(vars) == 0 {
+		delete(env.CollectionVars, colID)
+	} else {
+		env.CollectionVars[colID] = vars
+	}
+	if env.CollectionAuth == nil {
+		env.CollectionAuth = make(map[string]string)
+	}
+	if authProfileID == "" {
+		delete(env.CollectionAuth, colID)
+	} else {
+		env.CollectionAuth[colID] = authProfileID
 	}
 	if err := ws.SaveEnvironment(env); err != nil {
 		return err
@@ -1141,8 +1194,8 @@ func (s *Service) CancelRequest(callID string) bool {
 	return s.engine.Cancel(callID)
 }
 
-// RefreshAuthToken forces a fresh auto-login token fetch for the specified environment and profile (§5).
-func (s *Service) RefreshAuthToken(ctx context.Context, envName, profileID string, allowLinkLocal bool) (*domain.TrustPrompt, error) {
+// RefreshAuthToken forces a fresh auto-login token fetch for the specified environment, collection, and profile (§5).
+func (s *Service) RefreshAuthToken(ctx context.Context, envName, colID, profileID string, allowLinkLocal bool) (*domain.TrustPrompt, error) {
 	ws, err := s.currentWorkspace()
 	if err != nil {
 		return nil, err
@@ -1151,17 +1204,24 @@ func (s *Service) RefreshAuthToken(ctx context.Context, envName, profileID strin
 	if err != nil {
 		return nil, err
 	}
+	var col domain.Collection
+	if colID != "" {
+		if loaded, lErr := ws.LoadCollection(colID); lErr == nil {
+			col = loaded
+		}
+	}
 	lb, err := ws.LoadLocalBindings()
 	if err != nil {
 		return nil, err
 	}
-	baseVars, err := s.buildBaseVars(ws.Meta().ID, domain.Collection{}, env, nil)
+	baseVars, err := s.buildBaseVars(ws.Meta().ID, col, env, nil)
 	if err != nil {
 		return nil, err
 	}
 	_, err = s.authMgr.Resolve(ctx, auth.ResolveInput{
 		WorkspaceID:    ws.Meta().ID,
 		Environment:    env,
+		CollectionID:   colID,
 		ProfileID:      profileID,
 		Protocol:       domain.ProtocolHTTP,
 		Bindings:       lb,
