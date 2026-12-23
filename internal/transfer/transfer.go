@@ -301,6 +301,11 @@ func sanitizeEnvForExport(env domain.Environment, srcColID, dstColID string) dom
 			out.CollectionVars = map[string][]domain.Variable{dstColID: vars}
 		}
 	}
+	if srcColID != "" && dstColID != "" && len(env.CollectionAuth) > 0 {
+		if authID := strings.TrimSpace(env.CollectionAuth[srcColID]); authID != "" {
+			out.CollectionAuth = map[string]string{dstColID: authID}
+		}
+	}
 	// Never export insecure TLS overrides or local TLS file bindings (§6, §7).
 	return out
 }
@@ -368,6 +373,12 @@ func mergeImportedEnvPreservingSecrets(existing, imported domain.Environment) do
 			mergedColVars[colID] = cloned
 		}
 		imported.CollectionVars = mergedColVars
+	}
+	if len(existing.CollectionAuth) > 0 || len(imported.CollectionAuth) > 0 {
+		mergedColAuth := make(map[string]string, len(existing.CollectionAuth)+len(imported.CollectionAuth))
+		maps.Copy(mergedColAuth, existing.CollectionAuth)
+		maps.Copy(mergedColAuth, imported.CollectionAuth)
+		imported.CollectionAuth = mergedColAuth
 	}
 	return imported
 }

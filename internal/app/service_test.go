@@ -1,7 +1,9 @@
 package app_test
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -645,7 +648,7 @@ func TestReflectionSourceTrustPromptAndRecovery(t *testing.T) {
 
 	// 4. RefreshAuthToken against untrusted login host must return TrustPrompt, then succeed after trust.
 	loginTarget, _ := netguard.ParseHTTPTarget(loginSrv.URL)
-	prompt, err := svc.RefreshAuthToken(t.Context(), "dev", "login-prof", false)
+	prompt, err := svc.RefreshAuthToken(t.Context(), "dev", "", "login-prof", false)
 	if _, ok := errors.AsType[*netguard.TrustRequiredError](err); !ok || prompt == nil {
 		t.Fatalf("expected TrustRequiredError with prompt, got prompt=%+v err=%v", prompt, err)
 	}
@@ -655,7 +658,7 @@ func TestReflectionSourceTrustPromptAndRecovery(t *testing.T) {
 	if err := svc.AddTrustedRecipient("dev", loginTarget.HostPort(), true, "127.0.0.1"); err != nil {
 		t.Fatalf("AddTrustedRecipient login: %v", err)
 	}
-	prompt, err = svc.RefreshAuthToken(t.Context(), "dev", "login-prof", false)
+	prompt, err = svc.RefreshAuthToken(t.Context(), "dev", "", "login-prof", false)
 	if err != nil || prompt != nil {
 		t.Fatalf("RefreshAuthToken after trust: prompt=%+v err=%v", prompt, err)
 	}
@@ -915,5 +918,242 @@ func TestStandardGRPCErrorDetailsRegisteredInProduction(t *testing.T) {
 		if _, err := protoregistry.GlobalTypes.FindMessageByURL(typeURL); err != nil {
 			t.Errorf("expected %s registered in protoregistry.GlobalTypes: %v", typeURL, err)
 		}
+	}
+}
+
+func TestCollectionAuthProfileOverridesAndCleanup(t *testing.T) {
+	var adminLogins atomic.Int32
+	loginSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ClientID     string `json:"clientId"`
+			ClientSecret string `json:"clientSecret"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case body.ClientID == "default-client" && body.ClientSecret == "DEFAULT_SECRET":
+			_, _ = w.Write([]byte(`{"access_token":"tok-default"}`))
+		case body.ClientID == "admin-client" && body.ClientSecret == "ADMIN_SECRET":
+			n := adminLogins.Add(1)
+			_, _ = fmt.Fprintf(w, `{"access_token":"tok-admin-%d"}`, n)
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"bad client credentials"}`))
+		}
+	}))
+	defer loginSrv.Close()
+
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/swagger.json" {
+			if r.Header.Get("Authorization") != "Bearer tok-admin-2" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"openapi":"3.0.3","info":{"title":"Admin","version":"1.0"},"paths":{"/ping":{"get":{"operationId":"pingAdmin","responses":{"200":{"description":"ok"}}}}}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"auth":%q}`, r.Header.Get("Authorization"))
+	}))
+	defer apiSrv.Close()
+
+	paths := config.Paths{
+		ConfigDir: t.TempDir(),
+		CacheDir:  t.TempDir(),
+		LogDir:    t.TempDir(),
+	}
+	settings := config.DefaultSettings()
+	settings.PollIntervalSeconds = 60
+
+	svc, err := app.NewService(paths, settings, app.WithSecretStore(secrets.NewMemoryStore()))
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	defer svc.Shutdown()
+
+	if _, err := svc.OpenWorkspace(t.TempDir()); err != nil {
+		t.Fatalf("OpenWorkspace: %v", err)
+	}
+	defaultCol, err := svc.CreateCollection("Default API")
+	if err != nil {
+		t.Fatalf("CreateCollection default: %v", err)
+	}
+	adminCol, err := svc.CreateCollection("Admin API")
+	if err != nil {
+		t.Fatalf("CreateCollection admin: %v", err)
+	}
+	publicCol, err := svc.CreateCollection("Public API")
+	if err != nil {
+		t.Fatalf("CreateCollection public: %v", err)
+	}
+
+	if err := svc.SaveEnvironment(domain.Environment{
+		Name: "dev",
+		Variables: []domain.Variable{
+			{Name: "baseURL", Value: apiSrv.URL},
+			{Name: "authURL", Value: loginSrv.URL},
+			{Name: "defaultClientId", Value: "default-client"},
+			{Name: "defaultClientSecret", Secret: true},
+			{Name: "adminClientId", Value: "admin-client"},
+			{Name: "adminClientSecret", Secret: true},
+		},
+		DefaultAuthProfileID: "prof_default",
+		AuthProfiles: []domain.AuthProfile{
+			{
+				ID:   "prof_default",
+				Name: "Default Login",
+				Mode: domain.AuthModeAutoLogin,
+				Login: &domain.AutoLoginConfig{
+					Method:   "POST",
+					URL:      "{{authURL}}/token",
+					BodyMode: domain.BodyModeJSON,
+					Body:     `{"clientId":"{{defaultClientId}}","clientSecret":"{{defaultClientSecret}}"}`,
+					Extractions: []domain.JSONExtract{
+						{Variable: "access_token", JSONPointer: "/access_token", Secret: true},
+					},
+					TokenVar: "access_token",
+				},
+			},
+			{
+				ID:   "prof_admin",
+				Name: "Admin Login",
+				Mode: domain.AuthModeAutoLogin,
+				Login: &domain.AutoLoginConfig{
+					Method:   "POST",
+					URL:      "{{authURL}}/token",
+					BodyMode: domain.BodyModeJSON,
+					Body:     `{"clientId":"{{adminClientId}}","clientSecret":"{{adminClientSecret}}"}`,
+					Extractions: []domain.JSONExtract{
+						{Variable: "access_token", JSONPointer: "/access_token", Secret: true},
+					},
+					TokenVar: "access_token",
+				},
+			},
+		},
+		TLSProfile: domain.TLSProfileRef{Mode: domain.TLSModePlaintext},
+	}); err != nil {
+		t.Fatalf("SaveEnvironment: %v", err)
+	}
+	if err := svc.SetSecret("dev", "defaultClientSecret", "DEFAULT_SECRET"); err != nil {
+		t.Fatalf("SetSecret default: %v", err)
+	}
+	if err := svc.SetSecret("dev", "adminClientSecret", "ADMIN_SECRET"); err != nil {
+		t.Fatalf("SetSecret admin: %v", err)
+	}
+
+	loginTarget, _ := netguard.ParseHTTPTarget(loginSrv.URL)
+	apiTarget, _ := netguard.ParseHTTPTarget(apiSrv.URL)
+	if err := svc.AddTrustedRecipient("dev", loginTarget.HostPort(), true, "127.0.0.1"); err != nil {
+		t.Fatalf("AddTrustedRecipient login: %v", err)
+	}
+	if err := svc.AddTrustedRecipient("dev", apiTarget.HostPort(), true, "127.0.0.1"); err != nil {
+		t.Fatalf("AddTrustedRecipient api: %v", err)
+	}
+
+	// Unknown auth profile must be rejected.
+	if err := svc.SaveCollectionEnvOverrides(adminCol.ID, "dev", nil, "nonexistent"); err == nil {
+		t.Fatal("expected error for unknown auth profile ID")
+	}
+
+	// Configure per-collection auth overrides.
+	if err := svc.SaveCollectionEnvOverrides(adminCol.ID, "dev", []domain.Variable{
+		{Name: "baseURL", Value: apiSrv.URL},
+	}, "prof_admin"); err != nil {
+		t.Fatalf("SaveCollectionEnvOverrides admin: %v", err)
+	}
+	if err := svc.SaveCollectionEnvOverrides(publicCol.ID, "dev", nil, "none"); err != nil {
+		t.Fatalf("SaveCollectionEnvOverrides public: %v", err)
+	}
+
+	// 1. Default collection inherits environment default auto-login profile.
+	defResp := svc.SendRequest(t.Context(), domain.ExecutionRequest{
+		CollectionID:    defaultCol.ID,
+		EnvironmentName: "dev",
+		Protocol:        domain.ProtocolHTTP,
+		Method:          "GET",
+		URL:             "{{baseURL}}/ping",
+	})
+	if defResp.StatusCode != 200 || !strings.Contains(defResp.RawBody, `"auth":"Bearer tok-default"`) {
+		t.Fatalf("expected default collection to use prof_default, got %+v", defResp)
+	}
+
+	// 2. Admin collection uses its own auto-login profile with separate token cache.
+	adminResp := svc.SendRequest(t.Context(), domain.ExecutionRequest{
+		CollectionID:    adminCol.ID,
+		EnvironmentName: "dev",
+		Protocol:        domain.ProtocolHTTP,
+		Method:          "GET",
+		URL:             "{{baseURL}}/ping",
+	})
+	if adminResp.StatusCode != 200 || !strings.Contains(adminResp.RawBody, `"auth":"Bearer tok-admin-1"`) {
+		t.Fatalf("expected admin collection to use prof_admin, got %+v", adminResp)
+	}
+
+	// 3. Public collection explicitly disables auth ("none") despite env default.
+	pubResp := svc.SendRequest(t.Context(), domain.ExecutionRequest{
+		CollectionID:    publicCol.ID,
+		EnvironmentName: "dev",
+		Protocol:        domain.ProtocolHTTP,
+		Method:          "GET",
+		URL:             "{{baseURL}}/ping",
+	})
+	if pubResp.StatusCode != 200 || !strings.Contains(pubResp.RawBody, `"auth":""`) {
+		t.Fatalf("expected public collection to omit Authorization header, got %+v", pubResp)
+	}
+
+	// 4. Explicit request-level auth override still beats collection auth.
+	overrideResp := svc.SendRequest(t.Context(), domain.ExecutionRequest{
+		CollectionID:    adminCol.ID,
+		EnvironmentName: "dev",
+		AuthProfileID:   "prof_default",
+		Protocol:        domain.ProtocolHTTP,
+		Method:          "GET",
+		URL:             "{{baseURL}}/ping",
+	})
+	if overrideResp.StatusCode != 200 || !strings.Contains(overrideResp.RawBody, `"auth":"Bearer tok-default"`) {
+		t.Fatalf("expected request auth override to beat collection auth, got %+v", overrideResp)
+	}
+
+	// 5. RefreshAuthToken with adminCol.ID and empty profileID refreshes prof_admin (tok-admin-2).
+	if prompt, err := svc.RefreshAuthToken(t.Context(), "dev", adminCol.ID, "", false); err != nil || prompt != nil {
+		t.Fatalf("RefreshAuthToken admin collection: prompt=%+v err=%v", prompt, err)
+	}
+	adminResp2 := svc.SendRequest(t.Context(), domain.ExecutionRequest{
+		CollectionID:    adminCol.ID,
+		EnvironmentName: "dev",
+		Protocol:        domain.ProtocolHTTP,
+		Method:          "GET",
+		URL:             "{{baseURL}}/ping",
+	})
+	if adminResp2.StatusCode != 200 || !strings.Contains(adminResp2.RawBody, `"auth":"Bearer tok-admin-2"`) {
+		t.Fatalf("expected refreshed admin token tok-admin-2, got %+v", adminResp2)
+	}
+
+	// 6. OpenAPI URL sync for adminCol uses admin collection's auth profile when source AuthProfileID is empty.
+	syncedCol, syncRes, err := svc.AddOpenAPIURLSource(t.Context(), adminCol.ID, "admin-spec", "{{baseURL}}/swagger.json", "", "dev", false, false)
+	if err != nil || len(syncRes.AddedOps) != 1 || syncedCol.Operations[0].Name != "pingAdmin" {
+		t.Fatalf("expected OpenAPI sync to authenticate with prof_admin, err=%v res=%+v ops=%+v", err, syncRes, syncedCol.Operations)
+	}
+
+	// 7. Deleting adminCol cleans up its CollectionAuth while preserving publicCol's entry.
+	if err := svc.DeleteCollection(adminCol.ID); err != nil {
+		t.Fatalf("DeleteCollection: %v", err)
+	}
+	st, err := svc.GetState()
+	if err != nil {
+		t.Fatalf("GetState: %v", err)
+	}
+	if len(st.Environments) != 1 {
+		t.Fatalf("expected 1 env, got %d", len(st.Environments))
+	}
+	if _, exists := st.Environments[0].CollectionAuth[adminCol.ID]; exists {
+		t.Fatalf("expected deleted collection auth cleaned up, got %+v", st.Environments[0].CollectionAuth)
+	}
+	if got := st.Environments[0].CollectionAuth[publicCol.ID]; got != "none" {
+		t.Fatalf("expected publicCol auth override preserved, got %+v", st.Environments[0].CollectionAuth)
 	}
 }

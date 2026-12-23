@@ -247,7 +247,7 @@ func DiscoverProtoImportRoots(selectedPaths, activeRoots []string) (ProtoDiscove
 	// Pass 2: Build candidate directories within the detected project boundary and test unresolved imports.
 	candSpecs := buildProjectCandidateSpecs(selectedPaths, projectRoot, nearestModRoot, activeKeySet)
 	candRoots := make([]*discoverRoot, 0, len(candSpecs))
-	defer closeDiscoverRoots(candRoots)
+	defer func() { closeDiscoverRoots(candRoots) }()
 	for _, spec := range candSpecs {
 		r, err := os.OpenRoot(spec.absDir)
 		if err != nil {

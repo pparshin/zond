@@ -415,6 +415,10 @@ func (b *Bridge) SaveCollectionEnvVars(colID, envName string, vars []domain.Vari
 	return b.svc.SaveCollectionEnvVars(colID, envName, vars)
 }
 
+func (b *Bridge) SaveCollectionEnvOverrides(colID, envName string, vars []domain.Variable, authProfileID string) error {
+	return b.svc.SaveCollectionEnvOverrides(colID, envName, vars, authProfileID)
+}
+
 func (b *Bridge) CopyEnvironment(srcName, newName string) (domain.Environment, error) {
 	return b.svc.CopyEnvironment(srcName, newName)
 }
@@ -487,8 +491,8 @@ func (b *Bridge) CancelRequest(callID string) bool {
 	return b.svc.CancelRequest(callID)
 }
 
-func (b *Bridge) RefreshAuthToken(ctx context.Context, envName, profileID string, allowLinkLocal bool) (*domain.TrustPrompt, error) {
-	prompt, err := b.svc.RefreshAuthToken(ctx, envName, profileID, allowLinkLocal)
+func (b *Bridge) RefreshAuthToken(ctx context.Context, envName, colID, profileID string, allowLinkLocal bool) (*domain.TrustPrompt, error) {
+	prompt, err := b.svc.RefreshAuthToken(ctx, envName, colID, profileID, allowLinkLocal)
 	if prompt != nil {
 		return prompt, nil
 	}

@@ -2368,6 +2368,24 @@ textarea.input { height: auto; padding: 8px 10px; }
 .col-override-head .icon { color: var(--text-3); flex-shrink: 0; }
 .col-override-title { font-size: 13px; font-weight: 500; }
 .col-override-sub { font-size: 12px; color: var(--text-3); }
+.col-override-auth {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.col-override-auth-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.col-override-auth-label .icon { color: var(--text-3); }
+.col-override-auth-select { flex: 1; max-width: 320px; }
 .col-override-block .kv { border-top: 1px solid var(--border); }
 .col-vars-modal-list {
   display: flex;

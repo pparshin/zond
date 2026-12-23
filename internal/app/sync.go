@@ -432,12 +432,13 @@ func (s *Service) SyncSource(
 			if vErr != nil {
 				syncErr = vErr
 			} else {
+				authProfileID := effectiveAuthProfileID(env, col.ID, src.AuthProfileID)
 				snap, syncErr = importer.ImportOpenAPIURL(ctx, importer.OpenAPIURLInput{
 					WorkspaceID:       wsID,
 					SourceID:          src.ID,
 					URLTemplate:       src.URL,
 					Environment:       env,
-					AuthProfileID:     src.AuthProfileID,
+					AuthProfileID:     authProfileID,
 					Bindings:          lb,
 					BaseVars:          baseVars,
 					AllowLinkLocal:    allowLinkLocal,
@@ -471,12 +472,13 @@ func (s *Service) SyncSource(
 		if vErr != nil {
 			syncErr = vErr
 		} else {
+			authProfileID := effectiveAuthProfileID(env, col.ID, src.AuthProfileID)
 			snap, syncErr = importer.ImportGRPCReflection(ctx, importer.ReflectionInput{
 				WorkspaceID:    wsID,
 				SourceID:       src.ID,
 				TargetTemplate: src.Target,
 				Environment:    env,
-				AuthProfileID:  src.AuthProfileID,
+				AuthProfileID:  authProfileID,
 				Bindings:       lb,
 				BaseVars:       baseVars,
 				AllowLinkLocal: allowLinkLocal,
@@ -492,7 +494,7 @@ func (s *Service) SyncSource(
 				_ = s.cache.SaveReflectionCache(wsID, storage.ReflectionCacheEntry{
 					Target:           colID + "|" + src.Target,
 					Environment:      envName,
-					AuthProfileID:    src.AuthProfileID,
+					AuthProfileID:    authProfileID,
 					ContentHash:      snap.ContentHash,
 					DescriptorSetB64: snap.DescriptorSetB64,
 					FetchedAt:        time.Now().UTC(),
@@ -558,6 +560,12 @@ func (s *Service) EnsureReflectionForEnv(ctx context.Context, colID, envName str
 	if err != nil {
 		return nil, err
 	}
+	var env domain.Environment
+	if envName != "" {
+		if loadedEnv, eErr := ws.LoadEnvironment(envName); eErr == nil {
+			env = loadedEnv
+		}
+	}
 	wsID := ws.Meta().ID
 
 	var results []domain.SyncResult
@@ -570,7 +578,8 @@ func (s *Service) EnsureReflectionForEnv(ctx context.Context, colID, envName str
 		_, alreadyLoaded := s.reflectionLoadedKey[sessKey]
 		s.mu.RUnlock()
 
-		cached, _ := s.cache.LoadReflectionCache(wsID, colID+"|"+src.Target, envName, src.AuthProfileID)
+		authProfileID := effectiveAuthProfileID(env, col.ID, src.AuthProfileID)
+		cached, _ := s.cache.LoadReflectionCache(wsID, colID+"|"+src.Target, envName, authProfileID)
 		if cached != nil && alreadyLoaded {
 			// Check if cached env schema differs from current collection schema.
 			if src.ContentHash != "" && cached.ContentHash != src.ContentHash {
@@ -626,6 +635,16 @@ func hasSource(sources []domain.Source, sourceID string) bool {
 		}
 	}
 	return false
+}
+
+func effectiveAuthProfileID(env domain.Environment, colID, overrideID string) string {
+	if id := strings.TrimSpace(overrideID); id != "" {
+		return id
+	}
+	if colID != "" {
+		return strings.TrimSpace(env.CollectionAuth[colID])
+	}
+	return ""
 }
 
 func resolveSourcePaths(ws *storage.Workspace, src domain.Source, lb domain.LocalBindings) (files, roots []string, err error) {

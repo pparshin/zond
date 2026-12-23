@@ -255,6 +255,7 @@ type Environment struct {
 	Name                 string                   `json:"name"`
 	Variables            []Variable               `json:"variables,omitempty"`
 	CollectionVars       map[string][]Variable    `json:"collectionVars,omitempty"` // colID -> collection-scoped overrides
+	CollectionAuth       map[string]string        `json:"collectionAuth,omitempty"` // colID -> auth profile ID override ("none" disables auth)
 	DefaultAuthProfileID string                   `json:"defaultAuthProfileId,omitempty"`
 	AuthProfiles         []AuthProfile            `json:"authProfiles,omitempty"`
 	TLSProfile           TLSProfileRef            `json:"tlsProfile"`

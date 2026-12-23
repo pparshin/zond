@@ -191,6 +191,14 @@ func TestExportAndImportCollectionVarsIsolationAndRemap(t *testing.T) {
 					{Name: "baseURL", Value: "https://OTHER_SERVICE_MUST_NOT_EXPORT.dev"},
 				},
 			},
+			AuthProfiles: []domain.AuthProfile{
+				{ID: "prof_admin", Name: "Admin", Mode: domain.AuthModeBearer, BearerSecret: "admin_tok"},
+				{ID: "prof_other", Name: "Other", Mode: domain.AuthModeBearer, BearerSecret: "other_tok"},
+			},
+			CollectionAuth: map[string]string{
+				"col_admin": "prof_admin",
+				"col_other": "prof_other",
+			},
 		},
 	}
 
@@ -231,6 +239,9 @@ func TestExportAndImportCollectionVarsIsolationAndRemap(t *testing.T) {
 				{Name: "baseURL", Value: "https://existing-service.dev"},
 			},
 		},
+		CollectionAuth: map[string]string{
+			"col_existing": "none",
+		},
 	}); err != nil {
 		t.Fatalf("SaveEnvironment: %v", err)
 	}
@@ -256,6 +267,12 @@ func TestExportAndImportCollectionVarsIsolationAndRemap(t *testing.T) {
 	if got := devEnv.CollectionVars[rep.CollectionID]; len(got) != 2 || got[0].Value != "https://admin.dev" {
 		t.Fatalf("imported collection overrides missing: %+v", devEnv.CollectionVars)
 	}
+	if got := devEnv.CollectionAuth["col_existing"]; got != "none" {
+		t.Fatalf("existing collection auth override lost on import: %+v", devEnv.CollectionAuth)
+	}
+	if got := devEnv.CollectionAuth[rep.CollectionID]; got != "prof_admin" {
+		t.Fatalf("imported collection auth override missing: %+v", devEnv.CollectionAuth)
+	}
 
 	// Second import with ConflictCopy must remap overrides to the new collection ID.
 	repCopy, err := ImportBundle(ws, secStore, parsed, ConflictCopy)
@@ -274,5 +291,11 @@ func TestExportAndImportCollectionVarsIsolationAndRemap(t *testing.T) {
 	}
 	if got := devEnvAfterCopy.CollectionVars["col_existing"]; len(got) != 1 || got[0].Value != "https://existing-service.dev" {
 		t.Fatalf("existing collection overrides lost after copy import: %+v", devEnvAfterCopy.CollectionVars)
+	}
+	if got := devEnvAfterCopy.CollectionAuth[repCopy.CollectionID]; got != "prof_admin" {
+		t.Fatalf("expected auth override remapped to copied collection ID %s, got %+v", repCopy.CollectionID, devEnvAfterCopy.CollectionAuth)
+	}
+	if got := devEnvAfterCopy.CollectionAuth["col_existing"]; got != "none" {
+		t.Fatalf("existing collection auth override lost after copy import: %+v", devEnvAfterCopy.CollectionAuth)
 	}
 }

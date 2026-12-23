@@ -35,7 +35,8 @@ const (
 type ResolveInput struct {
 	WorkspaceID    string
 	Environment    domain.Environment
-	ProfileID      string // empty = Environment.DefaultAuthProfileID
+	CollectionID   string // optional: falls back to Environment.CollectionAuth[CollectionID] when ProfileID is empty
+	ProfileID      string // empty = collection auth override or Environment.DefaultAuthProfileID
 	Protocol       domain.Protocol
 	Bindings       domain.LocalBindings
 	BaseVars       map[string]template.VarValue
@@ -129,7 +130,7 @@ func NewManager(secretStore secrets.Store, clientPool *netguard.ClientPool, opts
 
 // Resolve finds the effective auth profile and returns the ready header + extracted variables.
 func (m *Manager) Resolve(ctx context.Context, in ResolveInput) (ResolvedAuth, error) {
-	profile, ok := findProfile(in.Environment, in.ProfileID)
+	profile, ok := findProfile(in.Environment, in.CollectionID, in.ProfileID)
 	if !ok || profile.Mode == "" || profile.Mode == domain.AuthModeNone {
 		return ResolvedAuth{}, nil
 	}
@@ -229,7 +230,7 @@ func (m *Manager) Resolve(ctx context.Context, in ResolveInput) (ResolvedAuth, e
 // GetCachedVars returns any currently valid runtime variables extracted by auto-login
 // for the given environment and profile without triggering a network login.
 func (m *Manager) GetCachedVars(workspaceID string, env domain.Environment, profileID string) map[string]template.VarValue {
-	profile, ok := findProfile(env, profileID)
+	profile, ok := findProfile(env, "", profileID)
 	if !ok || profile.Mode != domain.AuthModeAutoLogin {
 		return nil
 	}
@@ -507,8 +508,11 @@ func (m *Manager) performLogin(ctx context.Context, in ResolveInput, profile dom
 	}, nil
 }
 
-func findProfile(env domain.Environment, overrideID string) (domain.AuthProfile, bool) {
-	targetID := overrideID
+func findProfile(env domain.Environment, collectionID, overrideID string) (domain.AuthProfile, bool) {
+	targetID := strings.TrimSpace(overrideID)
+	if targetID == "" && collectionID != "" {
+		targetID = strings.TrimSpace(env.CollectionAuth[collectionID])
+	}
 	if targetID == "" {
 		targetID = env.DefaultAuthProfileID
 	}
