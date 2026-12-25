@@ -309,3 +309,185 @@ func TestResolveCollectionAuthPrecedence(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveHeaderPrefixNormalization(t *testing.T) {
+	const token = "eyJhbGciOiJIUzI1NiJ9.payload.sig"
+
+	secStore := secrets.NewMemoryStore()
+	_ = secStore.Set("ws1", "dev", "tok", token)
+
+	pool := netguard.NewClientPool()
+	defer pool.InvalidateAll()
+
+	mgr, err := NewManager(secStore, pool)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+
+	tests := []struct {
+		name         string
+		proto        domain.Protocol
+		headerName   string
+		headerPrefix string
+		wantHeader   string
+		wantValue    string
+	}{
+		{
+			name:       "default header and empty prefix uses Bearer with space",
+			proto:      domain.ProtocolHTTP,
+			wantHeader: "Authorization",
+			wantValue:  "Bearer " + token,
+		},
+		{
+			name:         "Bearer without trailing space inserts space",
+			proto:        domain.ProtocolHTTP,
+			headerPrefix: "Bearer",
+			wantHeader:   "Authorization",
+			wantValue:    "Bearer " + token,
+		},
+		{
+			name:         "Bearer without trailing space on gRPC lowercases header and inserts space",
+			proto:        domain.ProtocolGRPC,
+			headerName:   "Authorization",
+			headerPrefix: "Bearer",
+			wantHeader:   "authorization",
+			wantValue:    "Bearer " + token,
+		},
+		{
+			name:         "Bearer with trailing space does not duplicate space",
+			proto:        domain.ProtocolHTTP,
+			headerPrefix: "Bearer ",
+			wantHeader:   "Authorization",
+			wantValue:    "Bearer " + token,
+		},
+		{
+			name:         "Bearer with surrounding whitespace normalizes to single trailing space",
+			proto:        domain.ProtocolHTTP,
+			headerPrefix: "  Bearer   ",
+			wantHeader:   "Authorization",
+			wantValue:    "Bearer " + token,
+		},
+		{
+			name:         "custom scheme prefix without trailing space inserts space",
+			proto:        domain.ProtocolHTTP,
+			headerPrefix: "Token",
+			wantHeader:   "Authorization",
+			wantValue:    "Token " + token,
+		},
+		{
+			name:         "custom header with empty prefix sends raw token",
+			proto:        domain.ProtocolHTTP,
+			headerName:   "X-Auth-Token",
+			headerPrefix: "",
+			wantHeader:   "X-Auth-Token",
+			wantValue:    token,
+		},
+		{
+			name:         "explicit Authorization header with empty prefix sends raw token",
+			proto:        domain.ProtocolHTTP,
+			headerName:   "Authorization",
+			headerPrefix: "",
+			wantHeader:   "Authorization",
+			wantValue:    token,
+		},
+		{
+			name:         "custom header with Bearer prefix without space inserts space",
+			proto:        domain.ProtocolHTTP,
+			headerName:   "X-Auth-Token",
+			headerPrefix: "Bearer",
+			wantHeader:   "X-Auth-Token",
+			wantValue:    "Bearer " + token,
+		},
+		{
+			name:         "equals delimiter prefix does not insert space",
+			proto:        domain.ProtocolHTTP,
+			headerPrefix: "Token token=",
+			wantHeader:   "Authorization",
+			wantValue:    "Token token=" + token,
+		},
+		{
+			name:         "equals delimiter with explicit trailing space keeps space",
+			proto:        domain.ProtocolHTTP,
+			headerPrefix: "Token token= ",
+			wantHeader:   "Authorization",
+			wantValue:    "Token token= " + token,
+		},
+		{
+			name:         "colon delimiter prefix does not insert space",
+			proto:        domain.ProtocolHTTP,
+			headerName:   "X-Api-Key",
+			headerPrefix: "key:",
+			wantHeader:   "X-Api-Key",
+			wantValue:    "key:" + token,
+		},
+		{
+			name:         "underscore delimiter prefix does not insert space",
+			proto:        domain.ProtocolHTTP,
+			headerName:   "X-Api-Key",
+			headerPrefix: "sk_",
+			wantHeader:   "X-Api-Key",
+			wantValue:    "sk_" + token,
+		},
+		{
+			name:         "hyphen delimiter prefix does not insert space",
+			proto:        domain.ProtocolHTTP,
+			headerName:   "X-Api-Key",
+			headerPrefix: "pat-",
+			wantHeader:   "X-Api-Key",
+			wantValue:    "pat-" + token,
+		},
+		{
+			name:         "slash delimiter prefix does not insert space",
+			proto:        domain.ProtocolHTTP,
+			headerName:   "X-Api-Key",
+			headerPrefix: "v1/",
+			wantHeader:   "X-Api-Key",
+			wantValue:    "v1/" + token,
+		},
+		{
+			name:         "whitespace-only prefix with default header falls back to Bearer",
+			proto:        domain.ProtocolHTTP,
+			headerPrefix: "   ",
+			wantHeader:   "Authorization",
+			wantValue:    "Bearer " + token,
+		},
+		{
+			name:         "whitespace-only prefix with custom header stays empty",
+			proto:        domain.ProtocolHTTP,
+			headerName:   "X-Api-Key",
+			headerPrefix: "   ",
+			wantHeader:   "X-Api-Key",
+			wantValue:    token,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := domain.Environment{
+				Name:                 "dev",
+				DefaultAuthProfileID: "p1",
+				AuthProfiles: []domain.AuthProfile{
+					{
+						ID:           "p1",
+						Name:         "Auth",
+						Mode:         domain.AuthModeBearer,
+						HeaderName:   tc.headerName,
+						HeaderPrefix: tc.headerPrefix,
+						BearerSecret: "tok",
+					},
+				},
+			}
+			res, err := mgr.Resolve(t.Context(), ResolveInput{
+				WorkspaceID: "ws1",
+				Environment: env,
+				Protocol:    tc.proto,
+			})
+			if err != nil {
+				t.Fatalf("Resolve: %v", err)
+			}
+			if res.HeaderName != tc.wantHeader || res.HeaderValue != tc.wantValue {
+				t.Fatalf("got %s: %q; want %s: %q", res.HeaderName, res.HeaderValue, tc.wantHeader, tc.wantValue)
+			}
+		})
+	}
+}

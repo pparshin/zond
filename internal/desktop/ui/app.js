@@ -3758,7 +3758,7 @@ function renderEnvSection(ctx) {
           el("div", { class: "form-field" }, el("label", { text: t("env.header") }),
             el("input", { type: "text", class: "input input-sm", value: p.headerName || "", placeholder: "Authorization", oninput: (e) => { p.headerName = e.target.value; } })),
           el("div", { class: "form-field" }, el("label", { text: t("env.prefix") }),
-            el("input", { type: "text", class: "input input-sm", value: p.headerPrefix || "", placeholder: "Bearer ", oninput: (e) => { p.headerPrefix = e.target.value; } })),
+            el("input", { type: "text", class: "input input-sm", value: p.headerPrefix || "", placeholder: "Bearer", oninput: (e) => { p.headerPrefix = e.target.value; } })),
         ),
       );
       if (p.mode === "bearer" || !p.mode) {
