@@ -112,7 +112,7 @@ type Source struct {
 	Files          []string     `json:"files,omitempty"`          // relative to workspace or local binding IDs
 	ImportRoots    []string     `json:"importRoots,omitempty"`    // relative to workspace or local binding IDs
 	URL            string       `json:"url,omitempty"`            // OpenAPI URL template, e.g. {{baseURL}}/swagger.json
-	Target         string       `json:"target,omitempty"`         // gRPC reflection target template, e.g. {{grpcTarget}}
+	Target         string       `json:"target,omitempty"`         // gRPC reflection target template, e.g. {{baseURL}}
 	AuthProfileID  string       `json:"authProfileId,omitempty"`  // optional auth profile for URL/reflection
 	ContentHash    string       `json:"contentHash,omitempty"`    // SHA-256 of normalized source snapshot
 	ETag           string       `json:"etag,omitempty"`           // HTTP ETag for URL sources

@@ -1268,7 +1268,7 @@ async function selectOperation(colId, op) {
     operationKey: op.key,
     protocol: op.protocol,
     method: isGRPC ? "UNARY" : op.method,
-    url: isGRPC ? "{{grpcTarget}}" : ("{{baseURL}}" + op.path),
+    url: isGRPC ? "{{baseURL}}" : ("{{baseURL}}" + op.path),
     fullMethod: isGRPC ? op.path : "",
     pathValues,
     queryParams,
@@ -1300,7 +1300,7 @@ async function selectVariant(colId, op, variant) {
     variantId: variant.id,
     protocol: op.protocol,
     method: isGRPC ? "UNARY" : op.method,
-    url: variant.urlOverride || (isGRPC ? "{{grpcTarget}}" : ("{{baseURL}}" + op.path)),
+    url: variant.urlOverride || (isGRPC ? "{{baseURL}}" : ("{{baseURL}}" + op.path)),
     fullMethod: isGRPC ? op.path : "",
     authProfileId: variant.authProfileId || "",
     pathValues: structuredClone(variant.pathValues || {}),
@@ -3100,10 +3100,18 @@ function cleanCollectionAuthMap(map, authProfiles) {
   return out;
 }
 
-function collectionVarPlaceholder(name) {
+function isGRPCCollection(col) {
+  if ((col?.manualRequests || []).length > 0) return false;
+  const ops = col?.operations || [];
+  if (ops.length > 0) return ops.every((op) => op.protocol === "grpc");
+  const srcs = col?.sources || [];
+  return srcs.length > 0 && srcs.every((s) => s.kind === "proto" || s.kind === "reflection");
+}
+
+function collectionVarPlaceholder(name, isGRPC = false) {
   const n = (name || "").trim();
   if (n === "grpcTarget") return "service.dev:50051";
-  if (n === "baseURL" || n === "") return "https://service.dev.example.com";
+  if (n === "baseURL" || n === "") return isGRPC ? "service.dev:50051" : "https://service.dev.example.com";
   return t("common.value");
 }
 
@@ -3113,6 +3121,7 @@ function renderCollectionOverrideBlock({
   badge,
   sub,
   vars,
+  isGRPC,
   authProfiles,
   defaultAuthProfileId,
   authProfileId,
@@ -3173,7 +3182,7 @@ function renderCollectionOverrideBlock({
         type: v.secret ? "password" : "text",
         class: "kv-input",
         value: v.secret ? "" : (v.value || ""),
-        placeholder: v.secret ? t("env.secretFromEnv") : collectionVarPlaceholder(v.name),
+        placeholder: v.secret ? t("env.secretFromEnv") : collectionVarPlaceholder(v.name, isGRPC),
         disabled: !!v.secret,
         spellcheck: "false",
         autocomplete: "off",
@@ -3188,7 +3197,7 @@ function renderCollectionOverrideBlock({
         spellcheck: "false",
         oninput: (e) => {
           v.name = e.target.value;
-          if (!v.secret) valInp.placeholder = collectionVarPlaceholder(v.name);
+          if (!v.secret) valInp.placeholder = collectionVarPlaceholder(v.name, isGRPC);
         },
       });
       const del = iconButton("x", t("env.deleteOverrideTitle"), () => onRemove(idx), "icon-btn xs danger", 13);
@@ -3247,6 +3256,7 @@ function openCollectionVarsModal(col) {
         badge: env.name === state.activeEnv ? el("span", { class: "badge badge-accent", text: t("common.active") }) : null,
         sub,
         vars,
+        isGRPC: isGRPCCollection(col),
         authProfiles: env.authProfiles || [],
         defaultAuthProfileId: env.defaultAuthProfileId || "",
         authProfileId,
@@ -3639,6 +3649,7 @@ function renderEnvSection(ctx) {
           title: col.name,
           sub: (list.length === 0 && !colAuthId) ? t("env.inheritsEnv") : "",
           vars: list,
+          isGRPC: isGRPCCollection(col),
           authProfiles: working.authProfiles,
           defaultAuthProfileId: working.defaultAuthProfileId || "",
           authProfileId: colAuthId,
