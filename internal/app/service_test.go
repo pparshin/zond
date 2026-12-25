@@ -26,6 +26,7 @@ import (
 	"github.com/zond-app/zond/internal/domain"
 	"github.com/zond-app/zond/internal/netguard"
 	"github.com/zond-app/zond/internal/secrets"
+	"github.com/zond-app/zond/internal/storage"
 )
 
 func TestEnvironmentsIsolationAndConcurrentCalls(t *testing.T) {
@@ -1155,5 +1156,207 @@ func TestCollectionAuthProfileOverridesAndCleanup(t *testing.T) {
 	}
 	if got := st.Environments[0].CollectionAuth[publicCol.ID]; got != "none" {
 		t.Fatalf("expected publicCol auth override preserved, got %+v", st.Environments[0].CollectionAuth)
+	}
+}
+
+func TestRenameCollectionManualRequestAndEnvironment(t *testing.T) {
+	paths := config.Paths{
+		ConfigDir: t.TempDir(),
+		CacheDir:  t.TempDir(),
+		LogDir:    t.TempDir(),
+	}
+	settings := config.DefaultSettings()
+	settings.PollIntervalSeconds = 60
+	settings.LastEnvironmentName = "dev"
+
+	secStore := secrets.NewMemoryStore()
+	svc, err := app.NewService(paths, settings, app.WithSecretStore(secStore))
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	defer svc.Shutdown()
+
+	state, err := svc.OpenWorkspace(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenWorkspace: %v", err)
+	}
+	wsID := state.Meta.ID
+
+	// 1. Collection rename updates both collection JSON and WorkspaceMeta, preserving ID and contents.
+	col, err := svc.CreateCollection("Orders")
+	if err != nil {
+		t.Fatalf("CreateCollection: %v", err)
+	}
+	col, err = svc.SaveManualRequest(col.ID, domain.ManualRequest{
+		Name:   "Get Order",
+		Method: "POST",
+		URL:    "{{baseURL}}/orders",
+		Body:   `{"id":1}`,
+	})
+	if err != nil {
+		t.Fatalf("SaveManualRequest: %v", err)
+	}
+	reqID := col.ManualRequests[0].ID
+
+	if _, err := svc.RenameCollection(col.ID, "   "); err == nil {
+		t.Fatal("expected error for blank collection name")
+	}
+	renamedCol, err := svc.RenameCollection(col.ID, "Billing Orders")
+	if err != nil {
+		t.Fatalf("RenameCollection: %v", err)
+	}
+	if renamedCol.ID != col.ID || renamedCol.Name != "Billing Orders" || len(renamedCol.ManualRequests) != 1 {
+		t.Fatalf("unexpected renamed collection: %+v", renamedCol)
+	}
+	sameCol, err := svc.RenameCollection(col.ID, "Billing Orders")
+	if err != nil || sameCol.Revision != renamedCol.Revision {
+		t.Fatalf("expected same-name RenameCollection no-op without revision bump, got rev=%d want=%d err=%v", sameCol.Revision, renamedCol.Revision, err)
+	}
+	stAfterCol, err := svc.GetState()
+	if err != nil {
+		t.Fatalf("GetState after RenameCollection: %v", err)
+	}
+	if len(stAfterCol.Meta.Collections) != 1 || stAfterCol.Meta.Collections[0].Name != "Billing Orders" {
+		t.Fatalf("expected zond.json collection ref updated, got %+v", stAfterCol.Meta.Collections)
+	}
+
+	// 2. Manual request rename updates Name only and preserves unsaved draft.
+	if err := svc.SaveDraft(domain.Draft{
+		Key:          reqID,
+		CollectionID: col.ID,
+		Dirty:        true,
+		Request: domain.ExecutionRequest{
+			ManualRequestID: reqID,
+			URL:             "{{baseURL}}/orders/unsaved",
+		},
+	}); err != nil {
+		t.Fatalf("SaveDraft: %v", err)
+	}
+	if _, err := svc.RenameManualRequest(col.ID, reqID, "  "); err == nil {
+		t.Fatal("expected error for blank manual request name")
+	}
+	if _, err := svc.RenameManualRequest(col.ID, "req_missing", "New"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for missing manual request, got %v", err)
+	}
+	colAfterReqRename, err := svc.RenameManualRequest(col.ID, reqID, "Create Order")
+	if err != nil {
+		t.Fatalf("RenameManualRequest: %v", err)
+	}
+	gotMR := colAfterReqRename.ManualRequests[0]
+	if gotMR.ID != reqID || gotMR.Name != "Create Order" || gotMR.Method != "POST" || gotMR.URL != "{{baseURL}}/orders" || gotMR.Body != `{"id":1}` {
+		t.Fatalf("unexpected renamed manual request: %+v", gotMR)
+	}
+	stAfterReq, err := svc.GetState()
+	if err != nil {
+		t.Fatalf("GetState after RenameManualRequest: %v", err)
+	}
+	if len(stAfterReq.Drafts) != 1 || stAfterReq.Drafts[0].Key != reqID || stAfterReq.Drafts[0].Request.URL != "{{baseURL}}/orders/unsaved" {
+		t.Fatalf("expected unsaved draft preserved across manual request rename, got %+v", stAfterReq.Drafts)
+	}
+
+	// 3. Environment rename migrates all secret types, trusted recipients, env proxy, and LastEnvironmentName.
+	if err := svc.SaveEnvironment(domain.Environment{
+		Name: "dev",
+		Variables: []domain.Variable{
+			{Name: "baseURL", Value: "https://dev.example"},
+			{Name: "api_key", Secret: true},
+		},
+		CollectionVars: map[string][]domain.Variable{
+			col.ID: {{Name: "baseURL", Value: "https://orders.dev.example"}},
+		},
+		AuthProfiles: []domain.AuthProfile{
+			{ID: "p1", Name: "Bearer", Mode: domain.AuthModeBearer, BearerSecret: "bearer_tok"},
+		},
+		TLSProfile: domain.TLSProfileRef{
+			Mode:              domain.TLSModeMTLS,
+			KeyPassSecretName: "tls_pass",
+		},
+		HostTLSOverrides: map[string]domain.TLSProfileRef{
+			"alt.example:443": {Mode: domain.TLSModeMTLS, KeyPassSecretName: "host_tls_pass"},
+		},
+	}); err != nil {
+		t.Fatalf("SaveEnvironment dev: %v", err)
+	}
+	if err := svc.SaveEnvironment(domain.Environment{Name: "prod"}); err != nil {
+		t.Fatalf("SaveEnvironment prod: %v", err)
+	}
+	for k, v := range map[string]string{
+		"api_key":       "SECRET_API",
+		"bearer_tok":    "SECRET_BEARER",
+		"tls_pass":      "SECRET_TLS",
+		"host_tls_pass": "SECRET_HOST_TLS",
+	} {
+		if err := svc.SetSecret("dev", k, v); err != nil {
+			t.Fatalf("SetSecret(%s): %v", k, err)
+		}
+	}
+	if err := svc.AddTrustedRecipient("dev", "dev.example:443", false, "198.51.100.10"); err != nil {
+		t.Fatalf("AddTrustedRecipient: %v", err)
+	}
+	if err := svc.SaveProxyConfig(domain.ProxyConfig{}, map[string]domain.ProxyConfig{
+		"dev": {URL: "http://proxy.internal:8080"},
+	}); err != nil {
+		t.Fatalf("SaveProxyConfig: %v", err)
+	}
+
+	// Reject empty, invalid, and colliding environment names.
+	if _, err := svc.RenameEnvironment("dev", "   "); err == nil {
+		t.Fatal("expected error for blank environment name")
+	}
+	if _, err := svc.RenameEnvironment("dev", "bad name!"); !errors.Is(err, storage.ErrInvalidIdentifier) {
+		t.Fatalf("expected ErrInvalidIdentifier for invalid env name, got %v", err)
+	}
+	if _, err := svc.RenameEnvironment("dev", "prod"); !errors.Is(err, storage.ErrAlreadyExists) {
+		t.Fatalf("expected ErrAlreadyExists when renaming over existing env, got %v", err)
+	}
+
+	// Rename dev -> development and verify full migration.
+	renamedEnv, err := svc.RenameEnvironment("dev", "development")
+	if err != nil {
+		t.Fatalf("RenameEnvironment dev->development: %v", err)
+	}
+	if renamedEnv.Name != "development" || len(renamedEnv.CollectionVars[col.ID]) != 1 {
+		t.Fatalf("unexpected renamed environment: %+v", renamedEnv)
+	}
+	for k, want := range map[string]string{
+		"api_key":       "SECRET_API",
+		"bearer_tok":    "SECRET_BEARER",
+		"tls_pass":      "SECRET_TLS",
+		"host_tls_pass": "SECRET_HOST_TLS",
+	} {
+		got, gErr := svc.GetSecret("development", k)
+		if gErr != nil || got != want {
+			t.Fatalf("GetSecret(development, %s) = %q, %v; want %q", k, got, gErr, want)
+		}
+		if _, oldErr := secStore.Get(wsID, "dev", k); !errors.Is(oldErr, secrets.ErrNotFound) {
+			t.Fatalf("expected old secret (dev, %s) removed, got err=%v", k, oldErr)
+		}
+	}
+	stAfterEnv, err := svc.GetState()
+	if err != nil {
+		t.Fatalf("GetState after RenameEnvironment: %v", err)
+	}
+	if len(stAfterEnv.LocalBindings.TrustedRecipients) != 1 || stAfterEnv.LocalBindings.TrustedRecipients[0].Environment != "development" {
+		t.Fatalf("expected trusted recipient migrated to development, got %+v", stAfterEnv.LocalBindings.TrustedRecipients)
+	}
+	if stAfterEnv.LocalBindings.EnvProxies["development"].URL != "http://proxy.internal:8080" || stAfterEnv.LocalBindings.EnvProxies["dev"].URL != "" {
+		t.Fatalf("expected env proxy migrated to development, got %+v", stAfterEnv.LocalBindings.EnvProxies)
+	}
+	if stAfterEnv.Settings.LastEnvironmentName != "development" {
+		t.Fatalf("expected LastEnvironmentName updated to development, got %q", stAfterEnv.Settings.LastEnvironmentName)
+	}
+
+	// Same-name rename and case-only rename must preserve environment and secrets.
+	if _, err := svc.RenameEnvironment("development", "development"); err != nil {
+		t.Fatalf("same-name RenameEnvironment: %v", err)
+	}
+	if got, err := svc.GetSecret("development", "api_key"); err != nil || got != "SECRET_API" {
+		t.Fatalf("secret lost after same-name rename: %q, %v", got, err)
+	}
+	if _, err := svc.RenameEnvironment("development", "DEVELOPMENT"); err != nil {
+		t.Fatalf("case-only RenameEnvironment: %v", err)
+	}
+	if got, err := svc.GetSecret("DEVELOPMENT", "api_key"); err != nil || got != "SECRET_API" {
+		t.Fatalf("secret lost after case-only rename: %q, %v", got, err)
 	}
 }

@@ -2186,6 +2186,7 @@ textarea.input { height: auto; padding: 8px 10px; }
 .env-head .env-dot { width: 10px; height: 10px; }
 .env-title { margin: 0; font-size: 16px; font-weight: 600; }
 .env-head .input { max-width: 240px; }
+.env-rename-form { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .chip-input { width: 160px; border-radius: 14px; height: 28px; }
 
 .settings-empty {

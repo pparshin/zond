@@ -648,3 +648,82 @@ func TestBridgeGetBuildInfo(t *testing.T) {
 		t.Fatalf("GetBuildInfo().Version must not be empty: %+v", info)
 	}
 }
+
+func TestBridgeRenameCollectionManualRequestAndEnvironment(t *testing.T) {
+	paths := config.Paths{
+		ConfigDir: t.TempDir(),
+		CacheDir:  t.TempDir(),
+		LogDir:    t.TempDir(),
+	}
+	settings := config.DefaultSettings()
+	settings.PollIntervalSeconds = 60
+
+	svc, err := app.NewService(paths, settings, app.WithSecretStore(secrets.NewMemoryStore()))
+	if err != nil {
+		t.Fatalf("NewService: %v", err)
+	}
+	defer svc.Shutdown()
+
+	if _, err := svc.OpenWorkspace(t.TempDir()); err != nil {
+		t.Fatalf("OpenWorkspace: %v", err)
+	}
+	bridge, err := desktop.NewBridge(svc, &atomic.Bool{})
+	if err != nil {
+		t.Fatalf("NewBridge: %v", err)
+	}
+
+	col, err := bridge.CreateCollection("Old Col")
+	if err != nil {
+		t.Fatalf("CreateCollection: %v", err)
+	}
+	col, err = bridge.SaveManualRequest(col.ID, domain.ManualRequest{
+		Name:   "Old Req",
+		Method: "GET",
+		URL:    "https://example.test/ping",
+	})
+	if err != nil {
+		t.Fatalf("SaveManualRequest: %v", err)
+	}
+	reqID := col.ManualRequests[0].ID
+
+	if err := bridge.SaveEnvironmentWithSecrets(domain.Environment{
+		Name:      "dev",
+		Variables: []domain.Variable{{Name: "tok", Secret: true}},
+	}, []app.SecretChange{{NewName: "tok", Value: "BRIDGE_SECRET", HasValue: true}}); err != nil {
+		t.Fatalf("SaveEnvironmentWithSecrets: %v", err)
+	}
+
+	renamedCol, err := bridge.RenameCollection(col.ID, "New Col")
+	if err != nil || renamedCol.Name != "New Col" {
+		t.Fatalf("RenameCollection: col=%+v err=%v", renamedCol, err)
+	}
+	colAfterReq, err := bridge.RenameManualRequest(col.ID, reqID, "New Req")
+	if err != nil || colAfterReq.ManualRequests[0].Name != "New Req" {
+		t.Fatalf("RenameManualRequest: col=%+v err=%v", colAfterReq, err)
+	}
+	renamedEnv, err := bridge.RenameEnvironment("dev", "qa")
+	if err != nil || renamedEnv.Name != "qa" {
+		t.Fatalf("RenameEnvironment: env=%+v err=%v", renamedEnv, err)
+	}
+
+	st, err := bridge.GetState()
+	if err != nil {
+		t.Fatalf("GetState: %v", err)
+	}
+	if len(st.Collections) != 1 || st.Collections[0].Name != "New Col" || st.Collections[0].ManualRequests[0].Name != "New Req" {
+		t.Fatalf("unexpected collections in state: %+v", st.Collections)
+	}
+	if len(st.Environments) != 1 || st.Environments[0].Name != "qa" {
+		t.Fatalf("unexpected environments in state: %+v", st.Environments)
+	}
+	rawState, err := json.Marshal(st)
+	if err != nil {
+		t.Fatalf("marshal state: %v", err)
+	}
+	if strings.Contains(string(rawState), "BRIDGE_SECRET") {
+		t.Fatalf("GetState leaked secret value: %s", string(rawState))
+	}
+	if got, err := bridge.RevealSecret("qa", "tok"); err != nil || got != "BRIDGE_SECRET" {
+		t.Fatalf("RevealSecret(qa, tok) = %q, %v; want BRIDGE_SECRET", got, err)
+	}
+}
