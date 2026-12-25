@@ -528,7 +528,8 @@ func findProfile(env domain.Environment, collectionID, overrideID string) (domai
 }
 
 func effectiveHeaderAndPrefix(profile domain.AuthProfile, proto domain.Protocol) (headerName, prefix string) {
-	headerName = strings.TrimSpace(profile.HeaderName)
+	rawHeader := strings.TrimSpace(profile.HeaderName)
+	headerName = rawHeader
 	if headerName == "" {
 		headerName = "Authorization"
 	}
@@ -538,12 +539,32 @@ func effectiveHeaderAndPrefix(profile domain.AuthProfile, proto domain.Protocol)
 
 	// Default prefix is "Bearer " when HeaderName is default and HeaderPrefix is unset.
 	// If user configured a custom header name with empty prefix, keep empty prefix (e.g. X-Auth-Token).
-	if profile.HeaderPrefix != "" {
-		prefix = profile.HeaderPrefix
-	} else if strings.EqualFold(headerName, "authorization") && profile.HeaderName == "" {
+	if p := normalizeHeaderPrefix(profile.HeaderPrefix); p != "" {
+		prefix = p
+	} else if rawHeader == "" {
 		prefix = "Bearer "
 	}
 	return headerName, prefix
+}
+
+// normalizeHeaderPrefix ensures scheme-style prefixes (e.g. "Bearer", "Token")
+// are separated from the token by a single space, while preserving delimiter
+// prefixes that concatenate directly (e.g. "token=", "key:", "sk_", "pat-", "v1/")
+// and avoiding duplicate spaces when the user already included a trailing space.
+func normalizeHeaderPrefix(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	if raw[len(raw)-1] == ' ' || raw[len(raw)-1] == '\t' {
+		return trimmed + " "
+	}
+	switch trimmed[len(trimmed)-1] {
+	case '=', ':', '/', '_', '-':
+		return trimmed
+	default:
+		return trimmed + " "
+	}
 }
 
 func buildSessionKey(workspaceID, envName string, profile domain.AuthProfile) string {

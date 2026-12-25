@@ -269,7 +269,7 @@ type AuthProfile struct {
 	Mode         AuthMode         `json:"mode"`
 	BearerSecret string           `json:"bearerSecret,omitempty"` // secret variable name for manual Bearer
 	HeaderName   string           `json:"headerName,omitempty"`   // default: Authorization (HTTP) / authorization (gRPC)
-	HeaderPrefix string           `json:"headerPrefix,omitempty"` // default: "Bearer "
+	HeaderPrefix string           `json:"headerPrefix,omitempty"` // default: "Bearer" (space added automatically after scheme prefixes)
 	Login        *AutoLoginConfig `json:"login,omitempty"`
 }
 
