@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zond-app/zond/internal/auth"
+	"github.com/zond-app/zond/internal/buildinfo"
 	"github.com/zond-app/zond/internal/config"
 	"github.com/zond-app/zond/internal/domain"
 	"github.com/zond-app/zond/internal/importer"
@@ -25,6 +26,7 @@ import (
 	"github.com/zond-app/zond/internal/storage"
 	"github.com/zond-app/zond/internal/template"
 	"github.com/zond-app/zond/internal/transfer"
+	"github.com/zond-app/zond/internal/updater"
 )
 
 // EventHandler receives backend notifications (source sync updates, external workspace changes).
@@ -58,6 +60,7 @@ type Service struct {
 	authMgr     *auth.Manager
 	engine      *runner.Engine
 	cache       *storage.CacheStore
+	updater     *updater.Manager
 	systemLang  string
 
 	mu                  sync.RWMutex
@@ -77,6 +80,7 @@ type serviceOptions struct {
 	secretStore  secrets.Store
 	eventHandler EventHandler
 	systemLang   string
+	updater      *updater.Manager
 }
 
 // WithLogger sets the structured logger for Service and its subsystems.
@@ -108,6 +112,13 @@ func WithEventHandler(fn EventHandler) Option {
 func WithSystemLanguage(lang string) Option {
 	return func(o *serviceOptions) {
 		o.systemLang = config.MatchSupportedLanguage(lang)
+	}
+}
+
+// WithUpdater overrides the application update manager (useful in tests).
+func WithUpdater(m *updater.Manager) Option {
+	return func(o *serviceOptions) {
+		o.updater = m
 	}
 }
 
@@ -148,7 +159,16 @@ func NewService(paths config.Paths, settings config.Settings, opts ...Option) (*
 		sysLang = config.DetectSystemLanguage(os.Getenv)
 	}
 
-	return &Service{
+	upd := cfg.updater
+	if upd == nil {
+		upd = updater.NewManager(
+			paths.CacheDir,
+			buildinfo.Current().Version,
+			updater.WithLogger(cfg.logger),
+		)
+	}
+
+	svc := &Service{
 		paths:               paths,
 		logger:              cfg.logger,
 		secretStore:         cfg.secretStore,
@@ -156,11 +176,16 @@ func NewService(paths config.Paths, settings config.Settings, opts ...Option) (*
 		authMgr:             authMgr,
 		engine:              eng,
 		cache:               cache,
+		updater:             upd,
 		systemLang:          sysLang,
 		settings:            settings,
 		onEvent:             cfg.eventHandler,
 		reflectionLoadedKey: make(map[string]string),
-	}, nil
+	}
+	upd.SetOnStatus(func(st updater.Status) {
+		svc.emit("update:status", st)
+	})
+	return svc, nil
 }
 
 // SetEventHandler registers a callback for backend push notifications (e.g., Wails events).

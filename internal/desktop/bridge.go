@@ -16,6 +16,7 @@ import (
 	"github.com/zond-app/zond/internal/domain"
 	"github.com/zond-app/zond/internal/storage"
 	"github.com/zond-app/zond/internal/transfer"
+	"github.com/zond-app/zond/internal/updater"
 )
 
 // FileSelection holds an opaque binding ID and display filename returned to the UI.
@@ -203,6 +204,43 @@ func (b *Bridge) SetLanguage(lang string) error {
 	}
 	b.refreshAppMenu()
 	return nil
+}
+
+func (b *Bridge) SetAutoCheckUpdates(enabled bool) error {
+	return b.svc.SetAutoCheckUpdates(enabled)
+}
+
+func (b *Bridge) GetUpdateStatus() updater.Status {
+	return b.svc.UpdateStatus()
+}
+
+func (b *Bridge) CheckForUpdates(ctx context.Context) (updater.Status, error) {
+	return b.svc.CheckForUpdates(ctx, true)
+}
+
+func (b *Bridge) InstallUpdate(ctx context.Context) error {
+	if err := b.svc.InstallUpdate(ctx); err != nil {
+		return err
+	}
+	if b.dirty != nil {
+		b.dirty.Store(false)
+	}
+	b.mu.Lock()
+	a := b.wailsApp
+	b.mu.Unlock()
+	if a != nil {
+		a.Quit()
+	}
+	return nil
+}
+
+func (b *Bridge) OpenUpdateReleaseURL() error {
+	st := b.svc.UpdateStatus()
+	target := st.ReleaseURL
+	if target == "" {
+		target = "https://github.com/" + updater.DefaultRepo() + "/releases/latest"
+	}
+	return openExternalReleaseURL(target)
 }
 
 func (b *Bridge) OpenLogDir() error {

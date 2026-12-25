@@ -22,6 +22,7 @@ import {
 const state = {
   ws: null,
   buildInfo: null,
+  updateStatus: null,
   activeEnv: "",
   activeColId: "",
   activeKind: "", // "op" | "variant" | "manual"
@@ -150,6 +151,7 @@ function refreshLocalizedUI() {
   } else {
     updateTreeControls();
   }
+  renderUpdateNotifications();
   activeSettingsModal?.rerenderAll();
 }
 
@@ -4587,6 +4589,309 @@ function renderAboutSection(ctx) {
     table,
     el("div", { class: "about-actions" }, copyBtn),
   ));
+
+  renderUpdatesCard(ctx);
+}
+
+function formatUpdateTimestamp(iso) {
+  if (!iso) return "";
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleString(getActiveLocale() === "ru" ? "ru-RU" : "en-US", {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch (_) {
+    return "";
+  }
+}
+
+function formatDownloadProgress(st) {
+  const done = Number(st?.downloadedBytes || 0);
+  const total = Number(st?.totalBytes || st?.assetSize || 0);
+  if (total > 0) {
+    const pct = Math.min(100, Math.round((done / total) * 100));
+    return `${pct}% (${formatBytes(done)} / ${formatBytes(total)})`;
+  }
+  if (done > 0) return formatBytes(done);
+  return "";
+}
+
+function renderUpdatesCard(ctx) {
+  const { content } = ctx;
+  const st = state.updateStatus || {
+    state: "idle",
+    currentVersion: state.buildInfo?.version || "dev",
+    available: false,
+    canAutoInstall: false,
+    signedBuild: false,
+  };
+  const autoEnabled = state.ws?.settings ? state.ws.settings.autoCheckUpdates !== false : true;
+  const busy = st.state === "checking" || st.state === "downloading" || st.state === "installing";
+
+  const autoSwitch = el("input", {
+    type: "checkbox",
+    class: "switch",
+    checked: autoEnabled,
+    onchange: () => setAutoCheckUpdates(autoSwitch.checked),
+  });
+  const autoRow = el("div", { class: "form-field" },
+    el("label", { class: "toggle-label" }, autoSwitch, t("updates.autoCheckLabel")),
+    el("span", { class: "hint", text: t("updates.autoCheckHint") }),
+  );
+
+  const statusItems = [];
+  if (st.state === "checking") {
+    statusItems.push(
+      el("div", { class: "update-status-row" },
+        el("span", { class: "spinner" }),
+        el("span", { text: t("updates.checking") }),
+      ),
+    );
+  } else if (st.state === "downloading") {
+    const done = Number(st.downloadedBytes || 0);
+    const total = Number(st.totalBytes || st.assetSize || 0);
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 15;
+    statusItems.push(
+      el("div", { class: "update-progress-wrap" },
+        el("div", { class: "update-status-row" },
+          el("span", { class: "spinner" }),
+          el("span", { text: t("updates.downloading", { version: st.latestVersion || "", progress: formatDownloadProgress(st) }) }),
+        ),
+        el("progress", { class: "update-progress", max: 100, value: pct }),
+      ),
+    );
+  } else if (st.state === "installing") {
+    statusItems.push(
+      el("div", { class: "update-status-row" },
+        el("span", { class: "spinner" }),
+        el("span", { text: t("updates.installing") }),
+      ),
+    );
+  } else if (st.state === "error" && st.error) {
+    statusItems.push(
+      el("div", { class: "banner banner-danger flush" },
+        icon("alert-circle", 16),
+        el("div", { class: "banner-body", text: t("updates.errorPrefix", { error: st.error }) }),
+      ),
+    );
+  } else if (st.available) {
+    statusItems.push(
+      el("div", { class: "update-status-row" },
+        el("span", { class: "badge badge-accent", text: t("updates.available", { version: st.latestVersion }) }),
+        st.signedBuild ? el("span", { class: "badge badge-ok" }, icon("shield", 12), t("updates.signedBadge")) : null,
+      ),
+    );
+  } else if (st.isDevBuild) {
+    const devText = st.latestVersion
+      ? t("updates.devBuildLatest", { version: st.latestVersion })
+      : t("updates.devBuild");
+    statusItems.push(
+      el("div", { class: "update-status-row" },
+        el("span", { class: "badge badge-outline", text: devText }),
+      ),
+    );
+  } else if (st.state === "up_to_date") {
+    statusItems.push(
+      el("div", { class: "update-status-row" },
+        el("span", { class: "badge badge-ok" }, icon("check-circle", 12), t("updates.upToDate")),
+      ),
+    );
+  }
+
+  if (st.checkedAt && !busy) {
+    const formatted = formatUpdateTimestamp(st.checkedAt);
+    if (formatted) {
+      statusItems.push(el("p", { class: "update-meta-note", text: t("updates.lastChecked", { time: formatted }) }));
+    }
+  }
+
+  if (st.available && st.releaseNotes) {
+    statusItems.push(
+      el("div", { class: "form-field" },
+        el("label", { text: t("updates.releaseNotesLabel") }),
+        el("pre", { class: "update-notes", text: st.releaseNotes }),
+      ),
+    );
+  }
+
+  if (st.available && !st.canAutoInstall && !busy) {
+    let hintText = t("updates.manualHint");
+    if (st.installMode === "homebrew") hintText = t("updates.homebrewHint");
+    else if (st.installMode === "deb") hintText = t("updates.debHint");
+    else if (st.installMode === "readonly") hintText = t("updates.readOnlyHint");
+    else if (!st.signedBuild) hintText = t("updates.unsignedBuildHint");
+
+    statusItems.push(el("p", { class: "update-meta-note", text: hintText }));
+    if (st.manualHint) {
+      statusItems.push(
+        el("div", { class: "update-cmd-row" },
+          el("code", { text: st.manualHint }),
+          iconButton("copy", t("updates.copyCommand"), () => {
+            navigator.clipboard?.writeText(st.manualHint);
+            showToast(t("updates.commandCopied"), "ok");
+          }),
+        ),
+      );
+    }
+  }
+
+  const actionBtns = [];
+  if (st.available && st.canAutoInstall && !busy) {
+    actionBtns.push(button(t("updates.installBtn"), {
+      cls: "btn btn-sm btn-primary",
+      iconName: "download",
+      onClick: () => startInstallUpdate(),
+    }));
+  }
+  if (st.available && !busy) {
+    actionBtns.push(button(t("updates.openReleaseBtn"), {
+      cls: st.canAutoInstall ? "btn btn-sm" : "btn btn-sm btn-primary",
+      iconName: "external-link",
+      onClick: () => openUpdateReleasePage(),
+    }));
+  }
+  const checkBtn = button(t("updates.checkBtn"), {
+    cls: "btn btn-sm",
+    iconName: "refresh",
+    onClick: () => checkForUpdates({ silent: false }),
+  });
+  checkBtn.disabled = busy;
+  actionBtns.push(checkBtn);
+
+  content.appendChild(card(
+    t("updates.cardTitle"),
+    t("updates.cardDesc"),
+    autoRow,
+    ...statusItems,
+    el("div", { class: "about-actions" }, ...actionBtns),
+  ));
+}
+
+function renderUpdateNotifications() {
+  const st = state.updateStatus;
+  const pill = $("btn-update-pill");
+  const pillText = $("update-pill-text");
+  const banner = $("update-banner");
+  const bannerText = $("update-banner-text");
+  const bannerAction = $("btn-update-banner-action");
+
+  if (!st || !st.available) {
+    pill?.classList.add("hidden");
+    banner?.classList.add("hidden");
+    return;
+  }
+
+  if (pill && pillText) {
+    pillText.textContent = st.latestVersion || "";
+    pill.title = t("updates.pillTitle", { version: st.latestVersion || "" });
+    pill.classList.remove("hidden");
+  }
+
+  const busy = st.state === "downloading" || st.state === "installing";
+  const dismissed = prefs.dismissedUpdateVersion && prefs.dismissedUpdateVersion === st.latestVersion;
+  if (banner && bannerText && bannerAction) {
+    if (dismissed && !busy) {
+      banner.classList.add("hidden");
+      return;
+    }
+    if (st.state === "downloading") {
+      bannerText.textContent = t("updates.downloading", { version: st.latestVersion || "", progress: formatDownloadProgress(st) });
+    } else if (st.state === "installing") {
+      bannerText.textContent = t("updates.installing");
+    } else {
+      bannerText.textContent = t("updates.availableBanner", { version: st.latestVersion || "" });
+    }
+    bannerAction.textContent = st.canAutoInstall ? t("updates.installBtn") : t("updates.openReleaseBtn");
+    bannerAction.disabled = busy;
+    banner.classList.remove("hidden");
+  }
+}
+
+function applyUpdateStatus(st) {
+  if (!st || typeof st !== "object") return;
+  state.updateStatus = st;
+  renderUpdateNotifications();
+  activeSettingsModal?.rerenderAll?.();
+}
+
+async function loadUpdateStatus() {
+  try {
+    const st = await callBridge("GetUpdateStatus");
+    applyUpdateStatus(st);
+  } catch (_) {
+    // Ignore when running outside Wails runtime.
+  }
+}
+
+async function setAutoCheckUpdates(enabled) {
+  const next = Boolean(enabled);
+  const prev = state.ws?.settings ? state.ws.settings.autoCheckUpdates !== false : true;
+  if (state.ws?.settings) state.ws.settings.autoCheckUpdates = next;
+  try {
+    await callBridge("SetAutoCheckUpdates", next);
+  } catch (e) {
+    if (state.ws?.settings) state.ws.settings.autoCheckUpdates = prev;
+    activeSettingsModal?.rerenderAll?.();
+    showToast(t("updates.toastSettingError", { error: errMsg(e) }), "error");
+  }
+}
+
+async function checkForUpdates({ silent = false } = {}) {
+  try {
+    const st = await callBridge("CheckForUpdates");
+    applyUpdateStatus(st);
+    if (!silent) {
+      if (st?.available) {
+        if (prefs.dismissedUpdateVersion === st.latestVersion) {
+          prefs.dismissedUpdateVersion = "";
+          savePrefs({ dismissedUpdateVersion: "" });
+          renderUpdateNotifications();
+        }
+        showToast(t("updates.toastAvailable", { version: st.latestVersion }), "info");
+      } else if (st?.isDevBuild) {
+        showToast(
+          st.latestVersion ? t("updates.devBuildLatest", { version: st.latestVersion }) : t("updates.devBuild"),
+          "info",
+        );
+      } else {
+        showToast(t("updates.toastUpToDate", { version: st?.currentVersion || state.buildInfo?.version || "dev" }), "ok");
+      }
+    }
+  } catch (e) {
+    if (!silent) {
+      showToast(t("updates.errorPrefix", { error: errMsg(e) }), "error");
+    }
+  }
+}
+
+async function startInstallUpdate() {
+  if (state.dirty) {
+    const ok = await confirmDialog({
+      title: t("updates.confirmDirtyTitle"),
+      message: t("updates.confirmDirtyMsg"),
+      confirmText: t("updates.confirmDirtyBtn"),
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  try {
+    await callBridge("InstallUpdate");
+  } catch (e) {
+    showToast(t("updates.errorPrefix", { error: errMsg(e) }), "error");
+  }
+}
+
+async function openUpdateReleasePage() {
+  try {
+    await callBridge("OpenUpdateReleaseURL");
+  } catch (e) {
+    showToast(t("updates.toastOpenUrlError", { error: errMsg(e) }), "error");
+  }
 }
 
 async function loadBuildInfo() {
@@ -4706,6 +5011,7 @@ function openCommandPalette() {
     cmd(t("palette.cmdNewWs"), "plus", () => openCreateWorkspaceModal(), "workspace new create новый");
     cmd(t("palette.cmdOpenWs"), "folder", () => openWorkspace(), "workspace folder open открыть");
     cmd(t("palette.cmdOpenLog"), "terminal", () => callBridge("OpenLogDir").catch(() => {}), "log журнал");
+    cmd(t("palette.cmdCheckUpdates"), "download", () => { openSettings("about"); checkForUpdates({ silent: false }); }, "update upgrade version release обновить обновление версия релиз");
     cmd(t("palette.cmdAbout"), "info", () => openSettings("about"), "about version build commit date о программе версия сборка коммит дата");
     return items;
   });
@@ -4822,6 +5128,18 @@ function initUI() {
   $("btn-toggle-sidebar").addEventListener("click", toggleSidebar);
   $("btn-palette").addEventListener("click", openCommandPalette);
   $("btn-settings").addEventListener("click", () => openSettings());
+  $("btn-update-pill").addEventListener("click", () => openSettings("about"));
+  $("btn-update-banner-details").addEventListener("click", () => openSettings("about"));
+  $("btn-update-banner-action").addEventListener("click", () => {
+    if (state.updateStatus?.canAutoInstall) startInstallUpdate();
+    else openUpdateReleasePage();
+  });
+  $("btn-update-banner-dismiss").addEventListener("click", () => {
+    const ver = state.updateStatus?.latestVersion || "";
+    prefs.dismissedUpdateVersion = ver;
+    savePrefs({ dismissedUpdateVersion: ver });
+    renderUpdateNotifications();
+  });
   $("btn-more").addEventListener("click", (ev) => openMenu(ev.currentTarget, [
     { label: t("menu.importJson"), icon: "download", onClick: runImportFlow },
     { label: t("menu.exportJson"), icon: "upload", onClick: () => openExportModal() },
@@ -4834,6 +5152,7 @@ function initUI() {
     { label: t("menu.openLogDir"), icon: "terminal", onClick: () => callBridge("OpenLogDir").catch(() => {}) },
     { label: t("menu.openConfigDir"), icon: "external-link", onClick: () => callBridge("OpenConfigDir").catch(() => {}) },
     "sep",
+    { label: t("menu.checkUpdates"), icon: "download", onClick: () => { openSettings("about"); checkForUpdates({ silent: false }); } },
     { label: t("menu.about"), icon: "info", onClick: () => openSettings("about") },
   ], { align: "end" }));
 
@@ -5098,7 +5417,9 @@ function initUI() {
   onEvent("menu:create-workspace", () => openCreateWorkspaceModal());
   onEvent("menu:import", () => runImportFlow());
   onEvent("menu:export", () => openExportModal());
+  onEvent("menu:check-updates", () => { openSettings("about"); checkForUpdates({ silent: false }); });
   onEvent("menu:about", () => openSettings("about"));
+  onEvent("update:status", (st) => applyUpdateStatus(st));
   onEvent("source:synced", async () => { showToast(t("toast.contractUpdated")); await refreshState(); });
   onEvent("source:sync-error", async (p) => { showToast(t("toast.contractUpdateError", { error: p?.error || "" }), "error"); await refreshState(); });
   onEvent("workspace:external-change", () => {
@@ -5142,6 +5463,7 @@ function initUI() {
   updateTreeControls();
   clearResponse();
   loadBuildInfo();
+  loadUpdateStatus();
   refreshState();
 }
 

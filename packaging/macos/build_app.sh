@@ -10,9 +10,16 @@ APP_BUNDLE="${OUT_DIR}/Zond.app"
 ZIP_PATH="${OUT_DIR}/Zond-${VERSION}-darwin.zip"
 DMG_PATH="${OUT_DIR}/Zond-${VERSION}-darwin.dmg"
 BUILDINFO_PKG="github.com/zond-app/zond/internal/buildinfo"
+UPDATER_PKG="github.com/zond-app/zond/internal/updater"
 COMMIT="${COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || true)}"
 BUILD_DATE="${BUILD_DATE:-$(TZ=UTC git show -s --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ HEAD 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)}"
 LDFLAGS="-s -w -X '${BUILDINFO_PKG}.version=${VERSION}' -X '${BUILDINFO_PKG}.commit=${COMMIT}' -X '${BUILDINFO_PKG}.date=${BUILD_DATE}' -extldflags=-mmacosx-version-min=${MACOS_MIN_VERSION}"
+if [[ -n "${UPDATE_SIGNING_PUBLIC_KEY:-}" ]]; then
+  LDFLAGS="${LDFLAGS} -X '${UPDATER_PKG}.signingPublicKey=${UPDATE_SIGNING_PUBLIC_KEY}'"
+fi
+if [[ -n "${UPDATE_REPO:-}" ]]; then
+  LDFLAGS="${LDFLAGS} -X '${UPDATER_PKG}.releaseRepo=${UPDATE_REPO}'"
+fi
 
 notarize_enabled() {
   [[ -n "${CODESIGN_IDENTITY:-}" \

@@ -208,3 +208,48 @@ func TestLanguageResolutionAndSystemDetection(t *testing.T) {
 		t.Fatalf("parseAppleLanguagesOutput = (%q, %v), want (\"ru-RU\", true)", tag, ok)
 	}
 }
+
+func TestAutoCheckUpdatesDefaultsAndPersistence(t *testing.T) {
+	cfgDir := t.TempDir()
+
+	defaults := DefaultSettings()
+	if !defaults.AutoCheckUpdates {
+		t.Fatal("DefaultSettings().AutoCheckUpdates = false, want true")
+	}
+
+	// Missing settings file defaults to true.
+	loaded, err := LoadSettings(cfgDir)
+	if err != nil {
+		t.Fatalf("LoadSettings(empty): %v", err)
+	}
+	if !loaded.AutoCheckUpdates {
+		t.Fatal("LoadSettings(empty).AutoCheckUpdates = false, want true")
+	}
+
+	// Explicit false persists and reloads as false.
+	s := DefaultSettings()
+	s.AutoCheckUpdates = false
+	if err := SaveSettings(cfgDir, s); err != nil {
+		t.Fatalf("SaveSettings(false): %v", err)
+	}
+	loaded, err = LoadSettings(cfgDir)
+	if err != nil {
+		t.Fatalf("LoadSettings(false): %v", err)
+	}
+	if loaded.AutoCheckUpdates {
+		t.Fatal("LoadSettings(false).AutoCheckUpdates = true, want false")
+	}
+
+	// Explicit true persists and reloads as true.
+	s.AutoCheckUpdates = true
+	if err := SaveSettings(cfgDir, s); err != nil {
+		t.Fatalf("SaveSettings(true): %v", err)
+	}
+	loaded, err = LoadSettings(cfgDir)
+	if err != nil {
+		t.Fatalf("LoadSettings(true): %v", err)
+	}
+	if !loaded.AutoCheckUpdates {
+		t.Fatal("LoadSettings(true).AutoCheckUpdates = false, want true")
+	}
+}
