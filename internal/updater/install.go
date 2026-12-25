@@ -92,11 +92,12 @@ func macOSAppBundlePath(exePath string) (string, bool) {
 }
 
 func isHomebrewCaskInstall(appBundle string) bool {
-	if strings.Contains(appBundle, "/Caskroom/zond/") {
+	slash := filepath.ToSlash(appBundle)
+	if strings.Contains(slash, "/Caskroom/zond/") {
 		return true
 	}
 	// If installed into /Applications/Zond.app via Homebrew Cask, Caskroom/zond exists.
-	if appBundle == "/Applications/Zond.app" {
+	if slash == "/Applications/Zond.app" {
 		for _, caskDir := range []string{
 			"/opt/homebrew/Caskroom/zond",
 			"/usr/local/Caskroom/zond",
@@ -110,10 +111,11 @@ func isHomebrewCaskInstall(appBundle string) bool {
 }
 
 func isLinuxDebInstall(exePath string) bool {
-	if exePath == "/usr/bin/zond" {
+	slash := filepath.ToSlash(exePath)
+	if slash == "/usr/bin/zond" {
 		return true
 	}
-	return strings.HasPrefix(exePath, "/usr/bin/") || strings.HasPrefix(exePath, "/usr/local/bin/")
+	return strings.HasPrefix(slash, "/usr/bin/") || strings.HasPrefix(slash, "/usr/local/bin/")
 }
 
 func isDirWritable(dir string) bool {
