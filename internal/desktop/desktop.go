@@ -53,7 +53,10 @@ func Run(ctx context.Context, svc *app.Service, logger *slog.Logger) error {
 		Description: "Local desktop REST and unary gRPC client",
 		Icon:        appIcon,
 		Logger:      logger,
-		Windows:     winOpts,
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: true,
+		},
+		Windows: winOpts,
 		Services: []application.Service{
 			application.NewService(bridge),
 		},
