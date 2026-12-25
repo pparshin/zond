@@ -422,6 +422,40 @@ func (s *Service) CreateCollection(name string) (domain.Collection, error) {
 	return ws.SaveCollection(col, -1)
 }
 
+// RenameCollection updates a collection's display name in both its collection JSON file and zond.json.
+func (s *Service) RenameCollection(id, newName string) (domain.Collection, error) {
+	ws, err := s.currentWorkspace()
+	if err != nil {
+		return domain.Collection{}, err
+	}
+	if ws.ReadOnly() {
+		return domain.Collection{}, storage.ErrReadOnly
+	}
+	newName = strings.TrimSpace(newName)
+	if newName == "" {
+		return domain.Collection{}, errors.New(s.tr("enter a collection name", "укажите название коллекции"))
+	}
+
+	for range 3 {
+		col, loadErr := ws.LoadCollection(id)
+		if loadErr != nil {
+			return domain.Collection{}, loadErr
+		}
+		if col.Name == newName {
+			return col, nil
+		}
+		col.Name = newName
+		saved, saveErr := ws.SaveCollection(col, col.Revision)
+		if saveErr == nil {
+			return saved, nil
+		}
+		if !errors.Is(saveErr, storage.ErrRevisionConflict) {
+			return domain.Collection{}, saveErr
+		}
+	}
+	return domain.Collection{}, storage.ErrRevisionConflict
+}
+
 // DeleteCollection removes a collection from the workspace and cleans up
 // any collection-scoped variable overrides in workspace environments.
 func (s *Service) DeleteCollection(id string) error {
@@ -542,6 +576,52 @@ func (s *Service) SaveManualRequest(colID string, req domain.ManualRequest) (dom
 	}
 	_ = s.cache.DeleteDraft(ws.Meta().ID, req.ID)
 	return saved, nil
+}
+
+// RenameManualRequest updates the display name of an existing manual HTTP request
+// without modifying or discarding any unsaved request draft.
+func (s *Service) RenameManualRequest(colID, reqID, newName string) (domain.Collection, error) {
+	ws, err := s.currentWorkspace()
+	if err != nil {
+		return domain.Collection{}, err
+	}
+	if ws.ReadOnly() {
+		return domain.Collection{}, storage.ErrReadOnly
+	}
+	newName = strings.TrimSpace(newName)
+	if newName == "" {
+		return domain.Collection{}, errors.New(s.tr("enter a request name", "укажите название запроса"))
+	}
+
+	for range 3 {
+		col, loadErr := ws.LoadCollection(colID)
+		if loadErr != nil {
+			return domain.Collection{}, loadErr
+		}
+		idx := -1
+		for i := range col.ManualRequests {
+			if col.ManualRequests[i].ID == reqID {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			return domain.Collection{}, fmt.Errorf("%w: manual request %s", storage.ErrNotFound, reqID)
+		}
+		if col.ManualRequests[idx].Name == newName {
+			return col, nil
+		}
+		col.ManualRequests[idx].Name = newName
+		col.ManualRequests[idx].UpdatedAt = time.Now().UTC()
+		saved, saveErr := ws.SaveCollection(col, col.Revision)
+		if saveErr == nil {
+			return saved, nil
+		}
+		if !errors.Is(saveErr, storage.ErrRevisionConflict) {
+			return domain.Collection{}, saveErr
+		}
+	}
+	return domain.Collection{}, storage.ErrRevisionConflict
 }
 
 // DeleteManualRequest deletes a manual HTTP request from a collection.
@@ -829,45 +909,98 @@ func (s *Service) CopyEnvironment(srcName, newName string) (domain.Environment, 
 	return env, nil
 }
 
-// RenameEnvironment renames an environment file and migrates its secrets in the secret store.
+// RenameEnvironment renames an environment file and migrates its secrets, local bindings, and cached state.
 func (s *Service) RenameEnvironment(oldName, newName string) (domain.Environment, error) {
 	ws, err := s.currentWorkspace()
 	if err != nil {
 		return domain.Environment{}, err
 	}
+	oldName = strings.TrimSpace(oldName)
+	newName = strings.TrimSpace(newName)
+	if newName == "" {
+		return domain.Environment{}, errors.New(s.tr("enter an environment name", "укажите название окружения"))
+	}
 	if err := storage.ValidateID(newName); err != nil {
-		return domain.Environment{}, err
+		return domain.Environment{}, fmt.Errorf("%w: %s", err, s.tr(
+			"use Latin letters, digits, '.', '_', or '-'",
+			"используйте латинские буквы, цифры, '.', '_' или '-'",
+		))
 	}
-	env, err := ws.LoadEnvironment(oldName)
+
+	env, err := ws.RenameEnvironment(oldName, newName)
 	if err != nil {
+		if errors.Is(err, storage.ErrAlreadyExists) {
+			return domain.Environment{}, fmt.Errorf("%w: %s", storage.ErrAlreadyExists, fmt.Sprintf(s.tr(
+				"environment %q already exists",
+				"окружение %q уже существует",
+			), newName))
+		}
 		return domain.Environment{}, err
 	}
+	if oldName == newName {
+		return env, nil
+	}
+
 	wsID := ws.Meta().ID
-	env.Name = newName
-	if err := ws.SaveEnvironment(env); err != nil {
-		return domain.Environment{}, err
+	for _, secName := range declaredSecretNames(env) {
+		val, gErr := s.secretStore.Get(wsID, oldName, secName)
+		if gErr != nil {
+			continue
+		}
+		if setErr := s.secretStore.Set(wsID, newName, secName, val); setErr != nil {
+			s.logger.Warn("failed to migrate secret on environment rename", "from", oldName, "to", newName, "error", setErr)
+			continue
+		}
+		if delErr := s.secretStore.Delete(wsID, oldName, secName); delErr != nil {
+			s.logger.Warn("failed to delete old secret on environment rename", "env", oldName, "error", delErr)
+		}
 	}
-	// Migrate secrets from oldName to newName.
-	for _, v := range env.Variables {
-		if v.Secret {
-			if val, gErr := s.secretStore.Get(wsID, oldName, v.Name); gErr == nil {
-				_ = s.secretStore.Set(wsID, newName, v.Name, val)
-				_ = s.secretStore.Delete(wsID, oldName, v.Name)
+
+	if lb, lbErr := ws.LoadLocalBindings(); lbErr == nil {
+		lbChanged := false
+		for i := range lb.TrustedRecipients {
+			if lb.TrustedRecipients[i].Environment == oldName {
+				lb.TrustedRecipients[i].Environment = newName
+				lbChanged = true
+			}
+		}
+		if proxyCfg, ok := lb.EnvProxies[oldName]; ok {
+			lb.EnvProxies[newName] = proxyCfg
+			delete(lb.EnvProxies, oldName)
+			lbChanged = true
+		}
+		if lbChanged {
+			if saveErr := ws.SaveLocalBindings(lb); saveErr != nil {
+				s.logger.Warn("failed to update local bindings on environment rename", "from", oldName, "to", newName, "error", saveErr)
 			}
 		}
 	}
-	for _, p := range env.AuthProfiles {
-		if p.BearerSecret != "" {
-			if val, gErr := s.secretStore.Get(wsID, oldName, p.BearerSecret); gErr == nil {
-				_ = s.secretStore.Set(wsID, newName, p.BearerSecret, val)
-				_ = s.secretStore.Delete(wsID, oldName, p.BearerSecret)
-			}
+
+	s.mu.Lock()
+	var updatedSettings *config.Settings
+	if s.settings.LastEnvironmentName == oldName {
+		s.settings.LastEnvironmentName = newName
+		cp := s.settings
+		cp.Workspaces = slices.Clone(s.settings.Workspaces)
+		updatedSettings = &cp
+	}
+	oldSuffix := "|" + oldName
+	for k := range s.reflectionLoadedKey {
+		if strings.HasSuffix(k, oldSuffix) {
+			delete(s.reflectionLoadedKey, k)
 		}
 	}
-	if err := ws.DeleteEnvironment(oldName); err != nil {
-		return domain.Environment{}, err
+	s.mu.Unlock()
+
+	if updatedSettings != nil {
+		if saveErr := config.SaveSettings(s.paths.ConfigDir, *updatedSettings); saveErr != nil {
+			s.logger.Warn("failed to update lastEnvironmentName on environment rename", "error", saveErr)
+		}
 	}
+
 	s.authMgr.InvalidateEnvironment(wsID, oldName)
+	s.authMgr.InvalidateEnvironment(wsID, newName)
+	s.clientPool.InvalidateAll()
 	return env, nil
 }
 
@@ -908,26 +1041,31 @@ func (s *Service) GetSecret(envName, secretName string) (string, error) {
 	return s.secretStore.Get(ws.Meta().ID, envName, secretName)
 }
 
-func envDeclaresSecret(env domain.Environment, name string) bool {
+func declaredSecretNames(env domain.Environment) []string {
+	var names []string
+	add := func(raw string) {
+		name := strings.TrimSpace(raw)
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
 	for _, v := range env.Variables {
-		if v.Secret && strings.TrimSpace(v.Name) == name {
-			return true
+		if v.Secret {
+			add(v.Name)
 		}
 	}
 	for _, p := range env.AuthProfiles {
-		if strings.TrimSpace(p.BearerSecret) == name {
-			return true
-		}
+		add(p.BearerSecret)
 	}
-	if strings.TrimSpace(env.TLSProfile.KeyPassSecretName) == name {
-		return true
-	}
+	add(env.TLSProfile.KeyPassSecretName)
 	for _, override := range env.HostTLSOverrides {
-		if strings.TrimSpace(override.KeyPassSecretName) == name {
-			return true
-		}
+		add(override.KeyPassSecretName)
 	}
-	return false
+	return names
+}
+
+func envDeclaresSecret(env domain.Environment, name string) bool {
+	return slices.Contains(declaredSecretNames(env), name)
 }
 
 // SetSecret stores a secret value in the OS Keychain / Secret Service (or session fallback)

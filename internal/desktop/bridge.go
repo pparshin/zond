@@ -272,6 +272,10 @@ func (b *Bridge) CreateCollection(name string) (domain.Collection, error) {
 	return b.svc.CreateCollection(name)
 }
 
+func (b *Bridge) RenameCollection(id, newName string) (domain.Collection, error) {
+	return b.svc.RenameCollection(id, newName)
+}
+
 func (b *Bridge) DeleteCollection(id string) error {
 	return b.svc.DeleteCollection(id)
 }
@@ -286,6 +290,10 @@ func (b *Bridge) DeleteVariant(colID, variantID string) (domain.Collection, erro
 
 func (b *Bridge) SaveManualRequest(colID string, req domain.ManualRequest) (domain.Collection, error) {
 	return b.svc.SaveManualRequest(colID, req)
+}
+
+func (b *Bridge) RenameManualRequest(colID, reqID, newName string) (domain.Collection, error) {
+	return b.svc.RenameManualRequest(colID, reqID, newName)
 }
 
 func (b *Bridge) DeleteManualRequest(colID, reqID string) (domain.Collection, error) {

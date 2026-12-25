@@ -250,3 +250,74 @@ func TestCreateRenameAndRemoveWorkspace(t *testing.T) {
 		t.Fatalf("expected pure external workspace dir deleted, err=%v", err)
 	}
 }
+
+func TestWorkspaceRenameEnvironment(t *testing.T) {
+	ws, err := OpenWorkspace(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenWorkspace: %v", err)
+	}
+	defer func() { _ = ws.Close() }()
+
+	if err := ws.SaveEnvironment(domain.Environment{
+		Name:      "dev",
+		Variables: []domain.Variable{{Name: "baseURL", Value: "https://dev.example"}},
+	}); err != nil {
+		t.Fatalf("SaveEnvironment dev: %v", err)
+	}
+	if err := ws.SaveEnvironment(domain.Environment{
+		Name:      "prod",
+		Variables: []domain.Variable{{Name: "baseURL", Value: "https://prod.example"}},
+	}); err != nil {
+		t.Fatalf("SaveEnvironment prod: %v", err)
+	}
+
+	// Colliding with an existing environment (exact or case-insensitive) must fail without clobbering.
+	if _, err := ws.RenameEnvironment("dev", "prod"); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("expected ErrAlreadyExists on exact collision, got %v", err)
+	}
+	if _, err := ws.RenameEnvironment("dev", "PROD"); !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("expected ErrAlreadyExists on case-insensitive collision, got %v", err)
+	}
+
+	// Normal rename moves file and updates Name inside JSON.
+	renamed, err := ws.RenameEnvironment("dev", "staging")
+	if err != nil {
+		t.Fatalf("RenameEnvironment dev->staging: %v", err)
+	}
+	if renamed.Name != "staging" || len(renamed.Variables) != 1 || renamed.Variables[0].Value != "https://dev.example" {
+		t.Fatalf("unexpected renamed env: %+v", renamed)
+	}
+	if _, err := ws.LoadEnvironment("dev"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected old env dev removed, got err=%v", err)
+	}
+
+	// Case-only rename must preserve file and update casing cleanly (important on case-insensitive filesystems).
+	cased, err := ws.RenameEnvironment("staging", "STAGING")
+	if err != nil {
+		t.Fatalf("RenameEnvironment staging->STAGING: %v", err)
+	}
+	if cased.Name != "STAGING" {
+		t.Fatalf("expected STAGING, got %q", cased.Name)
+	}
+	loadedCased, err := ws.LoadEnvironment("STAGING")
+	if err != nil || loadedCased.Name != "STAGING" {
+		t.Fatalf("LoadEnvironment(STAGING) after case-only rename: env=%+v err=%v", loadedCased, err)
+	}
+
+	// Same-name rename must be a safe no-op.
+	same, err := ws.RenameEnvironment("STAGING", "STAGING")
+	if err != nil || same.Name != "STAGING" {
+		t.Fatalf("same-name RenameEnvironment: env=%+v err=%v", same, err)
+	}
+	if _, err := ws.LoadEnvironment("STAGING"); err != nil {
+		t.Fatalf("expected STAGING to still exist after same-name rename: %v", err)
+	}
+
+	// Invalid name or missing source fails cleanly.
+	if _, err := ws.RenameEnvironment("STAGING", "../escape"); !errors.Is(err, ErrInvalidIdentifier) {
+		t.Fatalf("expected ErrInvalidIdentifier, got %v", err)
+	}
+	if _, err := ws.RenameEnvironment("missing", "other"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got %v", err)
+	}
+}

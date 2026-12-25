@@ -305,6 +305,9 @@ function renderEnvSelector() {
   sel.appendChild(el("option", { value: "", text: t("topbar.noEnv") }));
   for (const e of envs) sel.appendChild(el("option", { value: e.name, text: e.name }));
   sel.appendChild(el("option", { disabled: true, text: "──────────" }));
+  if (state.activeEnv) {
+    sel.appendChild(el("option", { value: "__rename__", text: t("topbar.renameEnv", { name: state.activeEnv }) }));
+  }
   sel.appendChild(el("option", { value: "__manage__", text: t("topbar.manageEnvs") }));
   sel.value = state.activeEnv;
   updateEnvDot();
@@ -984,6 +987,7 @@ function renderTree({ reveal = false, focusKey = null } = {}) {
 function collectionMenu(col) {
   return [
     { label: t("sidebar.newHttpRequest"), icon: "plus", onClick: () => createManualRequest(col.id) },
+    { label: t("common.rename"), icon: "pencil", onClick: () => renameCollection(col) },
     { label: t("treeMenu.envVars"), icon: "globe", onClick: () => openCollectionVarsModal(col) },
     { label: t("treeMenu.sources"), icon: "file-code", onClick: () => openSettings("sources", { colId: col.id }) },
     { label: t("treeMenu.export"), icon: "upload", onClick: () => openExportModal(col.id) },
@@ -994,6 +998,7 @@ function collectionMenu(col) {
 
 function manualMenu(col, mr) {
   return [
+    { label: t("common.rename"), icon: "pencil", onClick: () => renameManualRequest(col, mr) },
     { label: t("common.duplicate"), icon: "copy", onClick: () => duplicateManualRequest(col, mr) },
     "sep",
     { label: t("common.delete"), icon: "trash", danger: true, onClick: () => deleteManualRequest(col, mr) },
@@ -1020,6 +1025,71 @@ function resetSelection() {
   state.activeId = "";
   state.currentReq = null;
   setDirty(false);
+}
+
+async function renameCollection(col) {
+  if (!col) return;
+  const nextName = await promptDialog({
+    title: t("dialog.renameCollectionTitle"),
+    label: t("common.name"),
+    value: col.name,
+    placeholder: t("dialog.newCollectionPlaceholder"),
+    confirmText: t("common.rename"),
+  });
+  if (nextName === null || !nextName || nextName === col.name) return;
+  try {
+    await callBridge("RenameCollection", col.id, nextName);
+    await refreshState();
+    if (state.currentReq) updateEditorHeader();
+    showToast(t("toast.collectionRenamed"));
+  } catch (e) { showToast(t("toast.renameError", { error: errMsg(e) }), "error"); }
+}
+
+async function renameManualRequest(col, mr) {
+  if (!col || !mr) return;
+  const nextName = await promptDialog({
+    title: t("dialog.renameRequestTitle"),
+    label: t("common.name"),
+    value: mr.name,
+    placeholder: t("editor.newRequest"),
+    confirmText: t("common.rename"),
+  });
+  if (nextName === null || !nextName || nextName === mr.name) return;
+  try {
+    await callBridge("RenameManualRequest", col.id, mr.id, nextName);
+    if (state.activeKind === "manual" && state.activeId === mr.id && state.currentReq) {
+      state.currentReq._name = nextName;
+      updateEditorHeader();
+    }
+    await refreshState();
+    showToast(t("toast.requestRenamed"));
+  } catch (e) { showToast(t("toast.renameError", { error: errMsg(e) }), "error"); }
+}
+
+function renameCurrentManualRequest() {
+  if (state.activeKind !== "manual" || !state.currentReq?.manualRequestId) return;
+  const col = currentCollection();
+  const mr = (col?.manualRequests || []).find((m) => m.id === state.currentReq.manualRequestId);
+  if (col && mr) renameManualRequest(col, mr);
+}
+
+async function renameEnvironment(envName) {
+  if (!envName) return;
+  const nextName = await promptDialog({
+    title: t("dialog.renameEnvTitle"),
+    label: t("common.name"),
+    value: envName,
+    placeholder: t("env.newEnvPlaceholder"),
+    confirmText: t("common.rename"),
+    hint: t("env.nameHint"),
+  });
+  if (nextName === null || !nextName || nextName === envName) return;
+  try {
+    await callBridge("RenameEnvironment", envName, nextName);
+    if (state.activeEnv === envName) state.activeEnv = nextName;
+    await refreshState();
+    showToast(t("toast.envRenamed"));
+  } catch (e) { showToast(t("toast.renameError", { error: errMsg(e) }), "error"); }
 }
 
 async function deleteCollection(col) {
@@ -1450,6 +1520,7 @@ function updateEditorHeader() {
     descEl.classList.add("hidden");
     $("req-deprecated").classList.add("hidden");
   }
+  $("btn-rename-req").classList.toggle("hidden", !(state.activeKind === "manual" && req.manualRequestId));
   $("req-grpc-method").textContent = isGRPC ? (req.fullMethod || "") : "";
 
   // Schema origin
@@ -3296,32 +3367,78 @@ function renderEnvSection(ctx) {
 
   // Header: name + actions
   const titleEl = el("h3", { class: "env-title", text: env.name });
-  const renameBtn = button(t("common.rename"), {
+  const activeBadge = env.name === state.activeEnv ? el("span", { class: "badge badge-accent", text: t("common.active") }) : null;
+  let renameBtn;
+  let copyBtn;
+  let delBtn;
+  const setActionsVisible = (visible) => {
+    activeBadge?.classList.toggle("hidden", !visible);
+    renameBtn.classList.toggle("hidden", !visible);
+    copyBtn.classList.toggle("hidden", !visible);
+    delBtn.classList.toggle("hidden", !visible);
+  };
+  const startInlineRename = () => {
+    if (!titleEl.isConnected) return;
+    let saving = false;
+    const inp = el("input", {
+      type: "text",
+      class: "input input-sm",
+      value: env.name,
+      placeholder: t("env.newEnvPlaceholder"),
+      title: t("env.nameHint"),
+      spellcheck: "false",
+    });
+    const cancel = () => {
+      if (saving) return;
+      renameForm.replaceWith(titleEl);
+      setActionsVisible(true);
+    };
+    const commit = async () => {
+      if (saving) return;
+      const next = inp.value.trim();
+      if (!next || next === env.name) {
+        cancel();
+        return;
+      }
+      saving = true;
+      inp.disabled = true;
+      saveRenameBtn.disabled = true;
+      cancelRenameBtn.disabled = true;
+      try {
+        await callBridge("RenameEnvironment", env.name, next);
+        if (state.activeEnv === env.name) state.activeEnv = next;
+        ctx.opts.envName = next;
+        await refreshState();
+        ctx.rerender();
+        showToast(t("toast.envRenamed"));
+      } catch (e) {
+        saving = false;
+        inp.disabled = false;
+        saveRenameBtn.disabled = false;
+        cancelRenameBtn.disabled = false;
+        showToast(t("toast.renameError", { error: errMsg(e) }), "error");
+        inp.focus();
+        inp.select();
+      }
+    };
+    const saveRenameBtn = button(t("common.save"), { cls: "btn btn-sm btn-primary", onClick: commit });
+    const cancelRenameBtn = iconButton("x", t("common.cancel"), cancel, "icon-btn sm", 14);
+    const renameForm = el("div", { class: "env-rename-form" }, inp, saveRenameBtn, cancelRenameBtn);
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); commit(); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancel(); }
+    });
+    setActionsVisible(false);
+    titleEl.replaceWith(renameForm);
+    inp.focus();
+    inp.select();
+  };
+  renameBtn = button(t("common.rename"), {
     cls: "btn btn-sm btn-ghost",
     iconName: "pencil",
-    onClick: () => {
-      const inp = el("input", { type: "text", class: "input input-sm", value: env.name, spellcheck: "false" });
-      const commit = async () => {
-        const next = inp.value.trim();
-        if (!next || next === env.name) { inp.replaceWith(titleEl); return; }
-        try {
-          await callBridge("RenameEnvironment", env.name, next);
-          if (state.activeEnv === env.name) state.activeEnv = next;
-          ctx.opts.envName = next;
-          await refreshState();
-          ctx.rerender();
-        } catch (e) { showToast(t("toast.renameError", { error: errMsg(e) }), "error"); }
-      };
-      inp.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") { e.preventDefault(); commit(); }
-        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); inp.replaceWith(titleEl); }
-      });
-      titleEl.replaceWith(inp);
-      inp.focus();
-      inp.select();
-    },
+    onClick: startInlineRename,
   });
-  const copyBtn = button(t("common.duplicate"), {
+  copyBtn = button(t("common.duplicate"), {
     cls: "btn btn-sm btn-ghost",
     iconName: "copy",
     onClick: async () => {
@@ -3334,7 +3451,7 @@ function renderEnvSection(ctx) {
       } catch (e) { showToast(t("toast.copyError", { error: errMsg(e) }), "error"); }
     },
   });
-  const delBtn = armedButton(t("common.delete"), t("common.confirmDelete"), async () => {
+  delBtn = armedButton(t("common.delete"), t("common.confirmDelete"), async () => {
     try {
       await callBridge("DeleteEnvironment", env.name);
       if (state.activeEnv === env.name) state.activeEnv = "";
@@ -3346,7 +3463,7 @@ function renderEnvSection(ctx) {
   });
   content.appendChild(el("div", { class: "env-head" },
     el("span", { class: "env-dot", data: { tone: envTone(env.name) } }), titleEl,
-    env.name === state.activeEnv ? el("span", { class: "badge badge-accent", text: t("common.active") }) : null,
+    activeBadge,
     el("span", { class: "spacer" }), renameBtn, copyBtn, delBtn));
 
   // Variables
@@ -4957,7 +5074,17 @@ function openCommandPalette() {
         const colId = state.activeColId || state.ws.collections?.[0]?.id;
         if (colId) createManualRequest(colId); else createCollection();
       }, "new request новый запрос");
+      if (state.activeKind === "manual" && state.currentReq?.manualRequestId) {
+        cmd(t("palette.cmdRenameReq"), "pencil", () => renameCurrentManualRequest(), "request rename переименовать запрос");
+      }
       cmd(t("palette.cmdNewCol"), "layers", () => createCollection(), "new collection новая коллекция");
+      const curCol = currentCollection();
+      if (curCol) {
+        cmd(t("palette.cmdRenameCol"), "pencil", () => renameCollection(curCol), "collection rename переименовать коллекцию");
+      }
+      if (state.activeEnv) {
+        cmd(t("palette.cmdRenameEnv"), "pencil", () => renameEnvironment(state.activeEnv), "environment env rename переименовать окружение");
+      }
       cmd(t("palette.cmdEnvs"), "globe", () => openSettings("envs"), "env variables secrets tls auth окружения секреты", `${modKey},`);
       cmd(t("palette.cmdSources"), "file-code", () => openSettings("sources"), "openapi swagger proto reflection источники");
       cmd(t("palette.cmdTrust"), "shield", () => openSettings("trust"), "trust доверенные");
@@ -5125,6 +5252,7 @@ function initUI() {
   $("btn-tree-label").addEventListener("click", (ev) => openTreeLabelMenu(ev.currentTarget));
   $("tree-container").addEventListener("keydown", handleTreeKeydown);
   $("req-description").addEventListener("click", () => $("req-description").classList.toggle("expanded"));
+  $("btn-rename-req").addEventListener("click", renameCurrentManualRequest);
   $("btn-toggle-sidebar").addEventListener("click", toggleSidebar);
   $("btn-palette").addEventListener("click", openCommandPalette);
   $("btn-settings").addEventListener("click", () => openSettings());
@@ -5174,6 +5302,11 @@ function initUI() {
 
   $("env-select").addEventListener("change", (e) => {
     const v = e.target.value;
+    if (v === "__rename__") {
+      e.target.value = state.activeEnv;
+      renameEnvironment(state.activeEnv);
+      return;
+    }
     if (v === "__manage__") {
       e.target.value = state.activeEnv;
       openSettings("envs");
@@ -5289,6 +5422,9 @@ function initUI() {
     const req = state.currentReq;
     openMenu(ev.currentTarget, [
       { label: t("common.save"), icon: "check", kbd: `${modKey}S`, onClick: () => saveCurrentRequest(false) },
+      state.activeKind === "manual" && req?.manualRequestId
+        ? { label: t("common.rename"), icon: "pencil", onClick: () => renameCurrentManualRequest() }
+        : null,
       req?.operationKey
         ? (req.variantId ? { label: t("editor.saveAsNewVariant"), icon: "plus", onClick: () => saveCurrentRequest(true) } : null)
         : (req?.manualRequestId ? { label: t("editor.saveAsCopy"), icon: "copy", onClick: () => saveCurrentRequest(true) } : null),

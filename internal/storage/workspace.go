@@ -564,6 +564,87 @@ func (w *Workspace) DeleteEnvironment(name string) error {
 	return nil
 }
 
+// RenameEnvironment atomically renames an environment JSON file, supporting
+// case-only renames on case-insensitive filesystems and rejecting collisions.
+func (w *Workspace) RenameEnvironment(oldName, newName string) (domain.Environment, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.readOnly {
+		return domain.Environment{}, ErrReadOnly
+	}
+	if err := ValidateID(oldName); err != nil {
+		return domain.Environment{}, err
+	}
+	if err := ValidateID(newName); err != nil {
+		return domain.Environment{}, err
+	}
+
+	env, err := w.loadEnvironmentLocked(oldName)
+	if err != nil {
+		return domain.Environment{}, err
+	}
+	if oldName == newName {
+		return env, nil
+	}
+
+	envDir := filepath.Join(w.dir, "environments")
+	entries, err := os.ReadDir(envDir)
+	if err != nil {
+		return domain.Environment{}, fmt.Errorf("read environments dir: %w", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		existing := strings.TrimSuffix(e.Name(), ".json")
+		if existing == oldName {
+			continue
+		}
+		if strings.EqualFold(existing, newName) {
+			return domain.Environment{}, fmt.Errorf("%w: environment %q", ErrAlreadyExists, newName)
+		}
+	}
+
+	env.Name = newName
+	env.SchemaVersion = domain.SchemaVersion
+	if env.TLSProfile.Mode == "" {
+		env.TLSProfile.Mode = domain.TLSModeSystem
+	}
+	env.Variables = stripSecretValues(env.Variables)
+	env.CollectionVars = sanitizeCollectionVars(env.CollectionVars)
+	env.CollectionAuth = sanitizeCollectionAuth(env.CollectionAuth, env.AuthProfiles)
+
+	data, err := json.MarshalIndent(env, "", "  ")
+	if err != nil {
+		return domain.Environment{}, fmt.Errorf("marshal environment: %w", err)
+	}
+	data = append(data, '\n')
+
+	oldPath := filepath.Join(envDir, oldName+".json")
+	newPath := filepath.Join(envDir, newName+".json")
+
+	if strings.EqualFold(oldName, newName) {
+		if err := os.Rename(oldPath, newPath); err != nil {
+			return domain.Environment{}, fmt.Errorf("rename environment file: %w", err)
+		}
+		if err := WriteBytesAtomic(newPath, data); err != nil {
+			return domain.Environment{}, err
+		}
+	} else {
+		if err := WriteBytesAtomic(newPath, data); err != nil {
+			return domain.Environment{}, err
+		}
+		if err := os.Remove(oldPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return domain.Environment{}, fmt.Errorf("remove old environment: %w", err)
+		}
+	}
+
+	delete(w.fingerprints, oldPath)
+	w.recordFingerprintLocked(newPath, data)
+	return env, nil
+}
+
 // LoadLocalBindings reads machine-local bindings from os.UserConfigDir()/zond/bindings/<wsID>.json.
 func (w *Workspace) LoadLocalBindings() (domain.LocalBindings, error) {
 	w.mu.RLock()
