@@ -52,6 +52,7 @@ type Settings struct {
 	LogLevel              string           `json:"logLevel,omitempty"`
 	Theme                 string           `json:"theme,omitempty"`
 	Language              string           `json:"language,omitempty"`
+	AutoCheckUpdates      bool             `json:"autoCheckUpdates"`
 }
 
 // Paths holds resolved OS-standard directories for Zond.
@@ -75,6 +76,7 @@ func DefaultSettings() Settings {
 		LogLevel:              "info",
 		Theme:                 ThemeSystem,
 		Language:              LanguageSystem,
+		AutoCheckUpdates:      true,
 	}
 }
 

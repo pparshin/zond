@@ -15,6 +15,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/zond-app/zond/internal/app"
+	"github.com/zond-app/zond/internal/updater"
 )
 
 //go:embed all:ui
@@ -44,6 +45,9 @@ func Run(ctx context.Context, svc *app.Service, logger *slog.Logger) error {
 		winOpts.WebviewUserDataPath = filepath.Join(cacheDir, "webview2")
 	}
 
+	updateCtx, cancelUpdate := context.WithCancel(ctx)
+	defer cancelUpdate()
+
 	wailsApp := application.New(application.Options{
 		Name:        "Zond",
 		Description: "Local desktop REST and unary gRPC client",
@@ -68,6 +72,7 @@ func Run(ctx context.Context, svc *app.Service, logger *slog.Logger) error {
 			},
 		},
 		OnShutdown: func() {
+			cancelUpdate()
 			svc.Shutdown()
 		},
 	})
@@ -118,6 +123,9 @@ func Run(ctx context.Context, svc *app.Service, logger *slog.Logger) error {
 	if _, openErr := svc.EnsureInitialWorkspace(); openErr != nil {
 		logger.Warn("could not initialize workspace", "error", openErr.Error())
 	}
+
+	// Run background update check (if enabled in settings) and clean up previous update artifacts.
+	go svc.StartAutoUpdateCheck(updateCtx)
 
 	// Tie parent context cancellation (SIGINT/SIGTERM) to graceful Wails shutdown.
 	go func() {
@@ -187,6 +195,9 @@ func buildAppMenu(wailsApp *application.App, svc *app.Service, bridge *Bridge, l
 		_ = openInOSFileManager(svc.Paths().WorkspacesDir)
 	})
 	helpMenu.AddSeparator()
+	helpMenu.Add(s.menuCheckUpdates).OnClick(func(_ *application.Context) {
+		wailsApp.Event.Emit("menu:check-updates", nil)
+	})
 	helpMenu.Add(s.menuAbout).OnClick(func(_ *application.Context) {
 		wailsApp.Event.Emit("menu:about", nil)
 	})
@@ -202,5 +213,19 @@ func openInOSFileManager(dir string) error {
 		return exec.Command("explorer.exe", dir).Start()
 	default:
 		return exec.Command("xdg-open", dir).Start()
+	}
+}
+
+func openExternalReleaseURL(rawURL string) error {
+	if err := updater.ValidateReleaseURL(rawURL); err != nil {
+		return err
+	}
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("open", rawURL).Start()
+	case "windows":
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", rawURL).Start()
+	default:
+		return exec.Command("xdg-open", rawURL).Start()
 	}
 }

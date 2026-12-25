@@ -82,14 +82,22 @@ jobs:
       - name: Run macOS unit and integration tests with race detector
         run: go test -race -count=1 ./...
 
-      - name: Resolve release version
+      - name: Resolve release version and update public key
         id: meta
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_PUBLIC_KEY: ${{ vars.UPDATE_SIGNING_PUBLIC_KEY }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "version=${GITHUB_REF_NAME#v}" >> "${GITHUB_OUTPUT}"
           else
             echo "version=0.0.0" >> "${GITHUB_OUTPUT}"
           fi
+          PUB_KEY="${UPDATE_SIGNING_PUBLIC_KEY}"
+          if [[ -n "${UPDATE_SIGNING_KEY}" ]]; then
+            PUB_KEY="$(go run ./cmd/zond-sign pubkey)"
+          fi
+          echo "update_pubkey=${PUB_KEY}" >> "${GITHUB_OUTPUT}"
 
       - name: Import Apple signing certificate (optional)
         env:
@@ -124,6 +132,8 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
           UNIVERSAL: "1"
           BUILD_DMG: "1"
+          UPDATE_SIGNING_PUBLIC_KEY: ${{ steps.meta.outputs.update_pubkey }}
+          UPDATE_REPO: ${{ github.repository }}
           CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
@@ -180,14 +190,22 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Resolve release version
+      - name: Resolve release version and update public key
         id: meta
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_PUBLIC_KEY: ${{ vars.UPDATE_SIGNING_PUBLIC_KEY }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             echo "version=${GITHUB_REF_NAME#v}" >> "${GITHUB_OUTPUT}"
           else
             echo "version=0.0.0" >> "${GITHUB_OUTPUT}"
           fi
+          PUB_KEY="${UPDATE_SIGNING_PUBLIC_KEY}"
+          if [[ -n "${UPDATE_SIGNING_KEY}" ]]; then
+            PUB_KEY="$(go run ./cmd/zond-sign pubkey)"
+          fi
+          echo "update_pubkey=${PUB_KEY}" >> "${GITHUB_OUTPUT}"
 
       - name: Install GTK4 / WebKitGTK 6.0 dev libs
         run: |
@@ -198,6 +216,8 @@ jobs:
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           ARCH: "amd64"
+          UPDATE_SIGNING_PUBLIC_KEY: ${{ steps.meta.outputs.update_pubkey }}
+          UPDATE_REPO: ${{ github.repository }}
         run: |
           chmod +x packaging/linux/build_deb.sh packaging/linux/build_tarball.sh
           ./packaging/linux/build_deb.sh
@@ -241,9 +261,12 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Resolve release version
+      - name: Resolve release version and update public key
         id: meta
         shell: pwsh
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_PUBLIC_KEY: ${{ vars.UPDATE_SIGNING_PUBLIC_KEY }}
         run: |
           if ($env:GITHUB_REF -like "refs/tags/v*") {
             $ver = $env:GITHUB_REF_NAME.Substring(1)
@@ -251,6 +274,14 @@ jobs:
             $ver = "0.0.0"
           }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $pubKey = $env:UPDATE_SIGNING_PUBLIC_KEY
+          if ($env:UPDATE_SIGNING_KEY) {
+            $pubKey = (& go run ./cmd/zond-sign pubkey).Trim()
+            if ($LASTEXITCODE -ne 0) {
+              throw "failed to derive update signing public key"
+            }
+          }
+          "update_pubkey=$pubKey" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Install go-winres
         shell: pwsh
@@ -261,6 +292,8 @@ jobs:
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           ARCH: "amd64"
+          UPDATE_SIGNING_PUBLIC_KEY: ${{ steps.meta.outputs.update_pubkey }}
+          UPDATE_REPO: ${{ github.repository }}
         run: |
           .\packaging\windows\build_zip.ps1
           $zipName = "zond-$env:VERSION-windows-$env:ARCH.zip"
@@ -296,6 +329,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
 
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
       - name: Download build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -303,13 +341,20 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Combine checksums and render Homebrew Cask
+      - name: Combine checksums, sign manifest, and render Homebrew Cask
         env:
           CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           cat release-assets/SHA256SUMS-darwin.txt release-assets/SHA256SUMS-linux.txt release-assets/SHA256SUMS-windows.txt | sort -k2 > release-assets/SHA256SUMS.txt
           rm -f release-assets/SHA256SUMS-darwin.txt release-assets/SHA256SUMS-linux.txt release-assets/SHA256SUMS-windows.txt
+
+          if [[ -n "${UPDATE_SIGNING_KEY}" ]]; then
+            go run ./cmd/zond-sign sign release-assets/SHA256SUMS.txt
+          else
+            echo "UPDATE_SIGNING_KEY secret is not set; skipping SHA256SUMS.txt.sig generation."
+          fi
 
           DMG_SHA256="$(awk -v f="Zond-${VERSION}-darwin.dmg" '$2 == f { print $1 }' release-assets/SHA256SUMS.txt)"
           if [[ -z "${DMG_SHA256}" ]]; then
@@ -352,6 +397,9 @@ jobs:
             "release-assets/zond-${VERSION}-windows-amd64.zip"
             "release-assets/SHA256SUMS.txt"
           )
+          if [[ -f "release-assets/SHA256SUMS.txt.sig" ]]; then
+            ASSETS+=("release-assets/SHA256SUMS.txt.sig")
+          fi
 
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${ASSETS[@]}" --clobber

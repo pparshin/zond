@@ -10,6 +10,7 @@ $Version = $Version.TrimStart("v")
 $Stage = Join-Path $OutDir "zond-$Version-windows-$Arch"
 $ZipPath = Join-Path $OutDir "zond-$Version-windows-$Arch.zip"
 $BuildInfoPkg = "github.com/zond-app/zond/internal/buildinfo"
+$UpdaterPkg = "github.com/zond-app/zond/internal/updater"
 
 $Commit = if ($env:COMMIT) { $env:COMMIT } else {
     try { (git rev-parse --short HEAD 2>$null).Trim() } catch { "" }
@@ -27,6 +28,12 @@ $BuildDate = if ($env:BUILD_DATE) { $env:BUILD_DATE } else {
 }
 
 $LdFlags = "-s -w -H=windowsgui -X '$BuildInfoPkg.version=$Version' -X '$BuildInfoPkg.commit=$Commit' -X '$BuildInfoPkg.date=$BuildDate'"
+if ($env:UPDATE_SIGNING_PUBLIC_KEY) {
+    $LdFlags = "$LdFlags -X '$UpdaterPkg.signingPublicKey=$env:UPDATE_SIGNING_PUBLIC_KEY'"
+}
+if ($env:UPDATE_REPO) {
+    $LdFlags = "$LdFlags -X '$UpdaterPkg.releaseRepo=$env:UPDATE_REPO'"
+}
 $SysoPath = Join-Path "cmd/zond" "rsrc_windows_$Arch.syso"
 
 try {

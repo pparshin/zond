@@ -34,10 +34,21 @@
           <select id="env-select" data-i18n-aria-label="topbar.envAria" aria-label="Environment"></select>
           <i data-icon="chevron-down" data-size="14"></i>
         </label>
+        <button id="btn-update-pill" class="update-pill hidden" type="button"><i data-icon="download" data-size="13"></i><span id="update-pill-text"></span></button>
         <button id="btn-settings" class="icon-btn" data-i18n-title="topbar.settingsTitle" title="Settings: environments, sources, trusted hosts, proxy, appearance"><i data-icon="settings"></i></button>
         <button id="btn-more" class="icon-btn" data-i18n-title="topbar.moreTitle" title="More"><i data-icon="more"></i></button>
       </div>
     </header>
+
+    <div id="update-banner" class="update-banner hidden" role="status" aria-live="polite">
+      <i data-icon="sparkles" data-size="15"></i>
+      <span id="update-banner-text" class="update-banner-text truncate"></span>
+      <div class="update-banner-actions">
+        <button id="btn-update-banner-details" type="button" class="btn btn-sm btn-ghost" data-i18n="updates.details">Details</button>
+        <button id="btn-update-banner-action" type="button" class="btn btn-sm btn-primary"></button>
+        <button id="btn-update-banner-dismiss" type="button" class="icon-btn xs" data-i18n-title="updates.dismiss" data-i18n-aria-label="updates.dismiss" title="Dismiss" aria-label="Dismiss"><i data-icon="x" data-size="13"></i></button>
+      </div>
+    </div>
 
     <div class="body">
       <!-- Sidebar: collections tree -->

@@ -13,6 +13,7 @@ type desktopStrings struct {
 	menuOpenLogDir       string
 	menuOpenConfigDir    string
 	menuOpenWorkspaces   string
+	menuCheckUpdates     string
 	menuAbout            string
 	dlgOpenWorkspace     string
 	dlgPickWorkspaceDir  string
@@ -44,6 +45,7 @@ var (
 		menuOpenLogDir:       "Open Log Folder",
 		menuOpenConfigDir:    "Open Settings Folder",
 		menuOpenWorkspaces:   "Open Workspaces Folder",
+		menuCheckUpdates:     "Check for Updates…",
 		menuAbout:            "About Zond",
 		dlgOpenWorkspace:     "Select Zond workspace folder",
 		dlgPickWorkspaceDir:  "Select folder for new workspace",
@@ -74,6 +76,7 @@ var (
 		menuOpenLogDir:       "Открыть журнал",
 		menuOpenConfigDir:    "Открыть папку настроек",
 		menuOpenWorkspaces:   "Открыть папку workspaces",
+		menuCheckUpdates:     "Проверить обновления…",
 		menuAbout:            "О программе Zond",
 		dlgOpenWorkspace:     "Выберите папку workspace Zond",
 		dlgPickWorkspaceDir:  "Выберите папку для нового workspace",
