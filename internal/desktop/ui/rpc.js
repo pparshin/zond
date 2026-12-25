@@ -73,3 +73,39 @@ window._wails.dispatchWailsEvent = function (event) {
     try { fn(data); } catch (_) { /* ignore */ }
   }
 };
+
+let runtimeReadySent = false;
+
+/**
+ * Signals Wails v3 that the frontend event dispatcher is ready so buffered and
+ * subsequent Go -> JS events (DispatchWailsEvent / ExecJS) are delivered.
+ */
+export function notifyRuntimeReady() {
+  if (runtimeReadySent) return;
+  const sendReady = () => {
+    try {
+      if (window.chrome?.webview?.postMessage) {
+        window.chrome.webview.postMessage("wails:runtime:ready");
+        return true;
+      }
+      if (window.webkit?.messageHandlers?.external?.postMessage) {
+        window.webkit.messageHandlers.external.postMessage("wails:runtime:ready");
+        return true;
+      }
+      if (typeof window._wails?.invoke === "function") {
+        window._wails.invoke("wails:runtime:ready");
+        return true;
+      }
+    } catch (_) { /* ignore */ }
+    return false;
+  };
+  if (sendReady()) {
+    runtimeReadySent = true;
+    return;
+  }
+  window.addEventListener("wails:runtime-config-ready", () => {
+    if (!runtimeReadySent && sendReady()) {
+      runtimeReadySent = true;
+    }
+  }, { once: true });
+}

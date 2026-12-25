@@ -1,4 +1,4 @@
-import { callBridge, onEvent } from "./rpc.js";
+import { callBridge, onEvent, notifyRuntimeReady } from "./rpc.js";
 import { renderJSONView, highlightMatches, clearHighlights, expandToElement } from "./jsonview.js";
 import { renderGRPCErrorView, normalizeGRPCErrorDetails } from "./grpcerror.js";
 import { createBodyEditor } from "./bodyeditor.js";
@@ -5609,6 +5609,7 @@ function initUI() {
 
   updateTreeControls();
   clearResponse();
+  notifyRuntimeReady();
   loadBuildInfo();
   loadUpdateStatus();
   refreshState();
